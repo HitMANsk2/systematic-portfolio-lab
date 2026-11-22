@@ -1,0 +1,20 @@
+{
+  "n_rebalances": 131,
+  "first_decision_date": "2015-12-31",
+  "first_exec_date": "2016-01-04",
+  "last_decision_date": "2026-10-30",
+  "last_exec_date": "2026-11-02",
+  "oos_return_start": "2016-01-05",
+  "oos_return_end": "2026-11-20",
+  "n_oos_days": 2737,
+  "n_held_rf_days": 37,
+  "held_rf_start": "2026-10-01",
+  "held_rf_end": "2026-11-20",
+  "held_rf_daily_value": 0.0001,
+  "max_erc_rel_rc_err_all_months": 9.82214309885876e-13,
+  "lw_delta_mean": 0.07331672728441264,
+  "lw_delta_min": 0.026387439726527146,
+  "lw_delta_max": 0.13715804757792202,
+  "sample_cond_mean": 447.25493318530454,
+  "lw_cond_mean": 175.87558763561287
+}

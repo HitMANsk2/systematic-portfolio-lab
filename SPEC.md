@@ -1,6 +1,6 @@
 # SPEC — US Institutional Portfolio Construction & Factor Risk-Attribution Engine
 
-**Status:** LOCKED (v1.0) · **Scope:** 3 phases · **Determinism:** 100% (no ML, no LLM, no randomness, no look-ahead)
+**Status:** LOCKED (v1.1) · **Scope:** 3 phases · **Determinism:** 100% (no ML, no LLM, no randomness, no look-ahead)
 
 This document is the single source of truth for the engine. Any change to a rule below requires a version bump of this file and a note in the changelog at the bottom.
 
@@ -152,25 +152,26 @@ CAGR, annualised vol, Sharpe (excess over daily RF), Sortino, max drawdown & dur
 Per strategy and SPY: cumulative return, max drawdown within window, annualised vol, beta to SPY, excess return vs. SPY and vs. EW, and (S6) average cash weight.
 
 ### 5.3 Deliverables
-* `outputs/portfolio_lab_report.xlsx` — multi-tab workbook: `README`, `Assumptions`, `Data_QA`, `Performance`, `Cost_Sweep`, `Factor_Attribution`, `Crash_Regimes`, `Monthly_Returns`, `Turnover`, `Weights_Latest`, `Risk_Contributions`, with **embedded charts** (cumulative NAV, drawdowns, rolling 252d vol, factor betas, cost-sweep Sharpe).
-* `outputs/charts/*.png` — the same charts as standalone PNGs.
-* `tests/` — pytest audit suite, minimum coverage:
-  - no-look-ahead perturbation test (mutating returns after *T* leaves weights at *T* unchanged);
-  - weights: sum to 1 (or `s_T` for S6), long-only, GMV cap respected;
-  - ERC equal risk contributions within tolerance; LW estimator matches scikit-learn;
-  - turnover/cost identity and monotonicity across the cost sweep;
-  - vol-target scale ∈ (0, 1]; cash accrues RF;
-  - factor regression recovers known betas on synthetic data;
-  - full-pipeline determinism (two runs ⇒ identical output hashes);
-  - Phase 1 QA invariants on the cached snapshot.
+* `outputs/portfolio_lab_report.xlsx` — formatted 7-tab workbook: `Executive_Summary`, `Cost_Drag_Sweep`, `Factor_Attribution`, `Crash_Stress_Tests`, `Monthly_Weights_&_Turnover`, `Ledoit_Wolf_Diagnostics`, `Methodology_&_QA`, with live formulas and **embedded charts** (cumulative wealth & drawdowns, Sample vs. Ledoit-Wolf GMV diagnostics, Ken French 6-factor heatmap & Newey-West alpha, cost-sweep Sharpe decay).
+* `outputs/charts/*.png` — the 4 charts as standalone PNGs, embedded in `README.md`.
+* `tests/test_portfolio_audit.py` — pytest audit suite, minimum coverage:
+  - no-look-ahead truncation & perturbation test (dropping or mutating returns after *T* leaves weights at *T* bit-identical);
+  - weights: sum to 1 (including cash for S6), long-only, GMV 10% cap respected across all 131 months;
+  - ERC equal risk contributions within tolerance (`< 1e-10`); hand-rolled LW estimator matches `sklearn.covariance.LedoitWolf` within `1e-10`;
+  - drift-adjusted turnover/cost analytical proof and monotonicity across the cost sweep;
+  - vol-target scale ∈ (0, 1]; cash accrues RF; exact 37 held-RF proxy days flagged;
+  - factor regression recovers known alpha/betas on synthetic data and passes SPY / variance-decomposition sanity;
+  - full-pipeline determinism and Excel/chart contracts;
+  - Phase 1 QA invariants & SHA-256 manifest verification on the cached snapshot.
 
 ## 6. Phase plan
 
 | Phase | Code | Output | Exit criterion |
 |---|---|---|---|
 | 1 — Data Ingestion & Zero-Silent-Drop QA Gate | `src/common.py`, `src/01_ingest_data.py` | `data/` snapshot, `outputs/phase1/` QA artefacts | all FAIL-severity checks pass |
-| 2 — Portfolio Construction & Walk-Forward Backtest | `src/02_backtest.py` (+ helpers in `src/common.py`) | `outputs/phase2/` NAVs, weights, turnover, cost sweep | tests for S1–S6 pass |
-| 3 — Factor Attribution, Crash Audit, Reporting & Audit Suite | `src/03_attribution_report.py`, `tests/` | Excel workbook, charts | `pytest` green, determinism verified |
+| 2 — Portfolio Construction, Frictions & Econometrics | `src/02_run_backtests.py`, `src/03_factor_attribution.py` | `outputs/phase2/` NAVs/weights/turnover/cost sweep, `outputs/phase3/` OLS & crash audits | all S1–S6 & econometrics checks pass |
+| 3 — Reporting, Charts & Audit Suite | `src/04_export_report.py`, `tests/test_portfolio_audit.py`, `README.md` | `outputs/portfolio_lab_report.xlsx`, `outputs/charts/*.png` | `pytest` green, determinism verified |
 
 ## 7. Changelog
 * v1.0 (2026-11-21) — initial locked specification.
+* v1.1 (2026-11-21) — finalized Phase 2–3 script filenames and consolidated Excel workbook into the 7 institutional tabs (all mathematical rules unchanged).

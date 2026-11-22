@@ -1,0 +1,28 @@
+{
+  "ols_overlap_start": "2016-01-05",
+  "ols_overlap_end": "2026-09-30",
+  "ols_n_obs": 2700,
+  "hac_kernel": "Bartlett (Newey-West)",
+  "hac_maxlags": 8,
+  "proxy_rf_days_in_ols": 0,
+  "crash_regimes": [
+    {
+      "key": "COVID_2020",
+      "label": "COVID-19 Crash",
+      "start": "2020-02-19",
+      "end": "2020-03-23"
+    },
+    {
+      "key": "BEAR_2022",
+      "label": "2022 Rate-Hike Bear Market",
+      "start": "2022-01-03",
+      "end": "2022-10-12"
+    },
+    {
+      "key": "YEN_CARRY_2024",
+      "label": "Aug 2024 Yen-Carry Unwind",
+      "start": "2024-07-16",
+      "end": "2024-08-05"
+    }
+  ]
+}

@@ -31,6 +31,10 @@ PROCESSED_DIR = DATA_DIR / "processed"
 CACHE_DIR = DATA_DIR / ".yf_cache"
 OUTPUTS_DIR = ROOT / "outputs"
 PHASE1_OUT = OUTPUTS_DIR / "phase1"
+PHASE2_OUT = OUTPUTS_DIR / "phase2"
+PHASE3_OUT = OUTPUTS_DIR / "phase3"
+CHARTS_DIR = OUTPUTS_DIR / "charts"
+EXCEL_REPORT_FILE = OUTPUTS_DIR / "portfolio_lab_report.xlsx"
 
 # Raw snapshot files
 RAW_PRICES_FILE = RAW_DIR / "yf_adj_close_raw.csv"
@@ -85,6 +89,7 @@ KF_FILES: dict[str, str] = {
 FF5_COLUMNS = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "RF"]
 MOM_COLUMNS = ["Mom"]
 FACTOR_COLUMNS = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom", "RF"]
+FACTOR_REGRESSORS = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom"]
 
 # ---------------------------------------------------------------------------
 # QA thresholds (SPEC §3.3)
@@ -93,13 +98,56 @@ STALE_RUN_MAX = 5              # a run of MORE than 5 identical closes fails
 STALE_REL_TOL = 1e-8
 EXTREME_RET_THRESHOLD = 0.25   # |r| > 25% is listed for audit
 
-# Strategy constants (Phase 2, locked in SPEC §4 — referenced here for one source)
+# ---------------------------------------------------------------------------
+# Strategy & Crash-Regime Constants (SPEC §4 & §5)
+# ---------------------------------------------------------------------------
 COV_WINDOW = 252
 COV_MIN_OBS = 250
 VOL_TARGET_WINDOW = 63
 VOL_TARGET = 0.10
 GMV_MAX_WEIGHT = 0.10
 COST_BPS_GRID = [0, 5, 10, 25]
+BASE_COST_BPS = 10
+
+STRATEGY_KEYS: list[str] = [
+    "EW",
+    "IVP",
+    "GMV_Sample",
+    "GMV_LW",
+    "ERC",
+    "ERC_VolTarget_10pct",
+]
+STRATEGY_LABELS: dict[str, str] = {
+    "EW": "Equal-Weight (1/N)",
+    "IVP": "Inverse-Volatility (IVP)",
+    "GMV_Sample": "GMV — Sample Cov (10% Cap)",
+    "GMV_LW": "GMV — Ledoit-Wolf (10% Cap)",
+    "ERC": "Equal Risk Contribution (ERC)",
+    "ERC_VolTarget_10pct": "Vol-Targeted ERC (10%, Unlev.)",
+    "SPY": "SPY Benchmark (Buy & Hold)",
+}
+ALL_SERIES_KEYS: list[str] = STRATEGY_KEYS + [BENCHMARK]
+
+CRASH_REGIMES: list[dict[str, str]] = [
+    {
+        "key": "COVID_2020",
+        "label": "COVID-19 Crash",
+        "start": "2020-02-19",
+        "end": "2020-03-23",
+    },
+    {
+        "key": "BEAR_2022",
+        "label": "2022 Rate-Hike Bear Market",
+        "start": "2022-01-03",
+        "end": "2022-10-12",
+    },
+    {
+        "key": "YEN_CARRY_2024",
+        "label": "Aug 2024 Yen-Carry Unwind",
+        "start": "2024-07-16",
+        "end": "2024-08-05",
+    },
+]
 
 
 # ---------------------------------------------------------------------------
@@ -118,7 +166,8 @@ def get_logger(name: str) -> logging.Logger:
 
 
 def ensure_dirs() -> None:
-    for d in (RAW_DIR, KF_RAW_DIR, PROCESSED_DIR, CACHE_DIR, PHASE1_OUT):
+    for d in (RAW_DIR, KF_RAW_DIR, PROCESSED_DIR, CACHE_DIR,
+              PHASE1_OUT, PHASE2_OUT, PHASE3_OUT, CHARTS_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 
@@ -154,7 +203,7 @@ def write_csv(df: pd.DataFrame, path: Path) -> None:
 
 
 def read_timeseries_csv(path: Path) -> pd.DataFrame:
-    df = pd.read_csv(path, index_col=0, parse_dates=True, float_precision="round_trip")
+    df = pd.read_csv(path, index_col=0, parse_dates=True)
     df.index = pd.DatetimeIndex(df.index).normalize()
     df.index.name = "Date"
     return df
