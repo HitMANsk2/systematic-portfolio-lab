@@ -5,6 +5,14 @@
   "hac_kernel": "Bartlett (Newey-West)",
   "hac_maxlags": 8,
   "proxy_rf_days_in_ols": 0,
+  "lw2008_sharpe_test": {
+    "method": "Analytical Delta-Method HAC (Ledoit & Wolf 2008, Sec. 3.1; deterministic, no bootstrap)",
+    "kernel": "Bartlett (Newey-West)",
+    "maxlags": 8,
+    "sample_start": "2016-01-05",
+    "sample_end": "2026-11-20",
+    "n_obs": 2737
+  },
   "crash_regimes": [
     {
       "key": "COVID_2020",

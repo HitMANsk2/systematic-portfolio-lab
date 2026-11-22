@@ -1,18 +1,19 @@
 """Phase 3 — Publication Charts & Multi-Tab Institutional Excel Report Generator.
 
 Produces:
-  1. Four publication-grade matplotlib PNG charts in outputs/charts/:
+  1. Five publication-grade matplotlib PNG charts in outputs/charts/:
        - 01_cumulative_wealth_drawdown.png
        - 02_gmv_sample_vs_lw.png
        - 03_factor_attribution.png
        - 04_cost_sharpe_decay.png
+       - covariance_stress_and_sectors.png
   2. Formatted 7-tab Excel workbook in outputs/portfolio_lab_report.xlsx:
-       - Executive_Summary
+       - Executive_Summary          (incl. Ledoit-Wolf 2008 HAC Sharpe-difference tests)
        - Cost_Drag_Sweep
-       - Factor_Attribution
+       - Factor_Attribution         (incl. Active Attribution vs. Equal-Weight)
        - Crash_Stress_Tests
-       - Monthly_Weights_&_Turnover
-       - Ledoit_Wolf_Diagnostics
+       - Monthly_Weights_&_Turnover (incl. 131-month GICS sector mean/min/max table)
+       - Ledoit_Wolf_Diagnostics    (incl. 4-regime Covariance-Stress diagnostic)
        - Methodology_&_QA
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ import common as C  # noqa: E402
 import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.dates as mdates  # noqa: E402
+import matplotlib.gridspec as gridspec  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.ticker as mtick  # noqa: E402
 from matplotlib.colors import TwoSlopeNorm  # noqa: E402
@@ -58,12 +60,26 @@ SHORT_LABELS: dict[str, str] = {
     "ERC_VolTarget_10pct": "Vol-Target ERC (10%)",
     "SPY": "SPY Benchmark",
 }
+SECTOR_COLORS: dict[str, str] = {
+    "Information Technology": "#1F4E79",
+    "Financials": "#2E86C1",
+    "Health Care": "#16A085",
+    "Consumer Discretionary": "#E67E22",
+    "Consumer Staples": "#27AE60",
+    "Industrials": "#5D6D7E",
+    "Communication Services": "#8E44AD",
+    "Energy": "#A04000",
+    "Utilities": "#F1C40F",
+    "Materials": "#D35400",
+    "Cash": "#BDC3C7",
+}
 
 CHART_PATHS = {
     "wealth": C.CHARTS_DIR / "01_cumulative_wealth_drawdown.png",
     "gmv_lw": C.CHARTS_DIR / "02_gmv_sample_vs_lw.png",
     "factors": C.CHARTS_DIR / "03_factor_attribution.png",
     "costs": C.CHARTS_DIR / "04_cost_sharpe_decay.png",
+    "stress_sectors": C.CHARTS_DIR / "covariance_stress_and_sectors.png",
 }
 
 EXCEL_TABS = [
@@ -145,7 +161,12 @@ def load_all_data() -> dict:
         "bt_meta": json.loads((C.PHASE2_OUT / "backtest_meta.json").read_text()),
         "attr_all": pd.read_csv(C.PHASE3_OUT / "factor_attribution_all_costs.csv"),
         "vd": pd.read_csv(C.PHASE3_OUT / "factor_variance_decomp.csv"),
+        "active_ew": pd.read_csv(C.PHASE3_OUT / "active_factor_attribution_vs_ew.csv"),
+        "sharpe_tests": pd.read_csv(C.PHASE3_OUT / "lw2008_sharpe_tests.csv"),
         "crash": pd.read_csv(C.PHASE3_OUT / "crash_stress_tests.csv"),
+        "stress": pd.read_csv(C.PHASE3_OUT / "covariance_stress_regimes.csv"),
+        "sec_summary": pd.read_csv(C.PHASE3_OUT / "gics_sector_weights_summary.csv"),
+        "sec_pivot": pd.read_csv(C.PHASE3_OUT / "gics_sector_weights_pivot.csv"),
         "econ_meta": json.loads((C.PHASE3_OUT / "econometrics_meta.json").read_text()),
         "qa_summary": pd.read_csv(C.PHASE1_OUT / "qa_summary.csv"),
         "qa_extremes": pd.read_csv(C.PHASE1_OUT / "qa_extreme_returns.csv"),
@@ -154,7 +175,7 @@ def load_all_data() -> dict:
 
 
 # ===========================================================================
-# 2. Charts (4 PNGs in outputs/charts/)
+# 2. Charts (5 PNGs in outputs/charts/)
 # ===========================================================================
 def plot_wealth_and_drawdown(data: dict) -> Path:
     nav = data["nav_10"]
@@ -223,7 +244,6 @@ def plot_gmv_sample_vs_lw(data: dict) -> Path:
     fig, axes = plt.subplots(2, 2, figsize=(14.0, 8.6))
     ax_vol, ax_to, ax_delta, ax_cond = axes.flat
 
-    # (a) Rolling 252d OOS realized annualized volatility
     roll_s = ret["GMV_Sample"].rolling(252).std(ddof=1) * np.sqrt(252)
     roll_lw = ret["GMV_LW"].rolling(252).std(ddof=1) * np.sqrt(252)
     roll_spy = ret["SPY"].rolling(252).std(ddof=1) * np.sqrt(252)
@@ -237,7 +257,6 @@ def plot_gmv_sample_vs_lw(data: dict) -> Path:
     ax_vol.legend(loc="upper right", fontsize=8.5)
     _clean_spines(ax_vol)
 
-    # (b) Monthly drift-adjusted one-way turnover
     _shade_crashes(ax_to)
     ax_to.plot(ongoing["exec_dt"], ongoing["to_GMV_Sample"], color=COLORS["GMV_Sample"], lw=1.4, alpha=0.85,
                label=f"GMV — Sample (Ann. {ongoing['to_GMV_Sample'].mean()*12:.1%})")
@@ -251,7 +270,6 @@ def plot_gmv_sample_vs_lw(data: dict) -> Path:
     ax_to.legend(loc="upper right", fontsize=8.5)
     _clean_spines(ax_to)
 
-    # (c) Monthly Ledoit-Wolf Shrinkage Intensity delta
     _shade_crashes(ax_delta)
     ax_delta.fill_between(diag["exec_dt"], 0, diag["lw_delta"], color=COLORS["GMV_LW"], alpha=0.20)
     ax_delta.plot(diag["exec_dt"], diag["lw_delta"], color=COLORS["GMV_LW"], lw=1.8, label="Shrinkage Intensity δ")
@@ -263,7 +281,6 @@ def plot_gmv_sample_vs_lw(data: dict) -> Path:
     ax_delta.legend(loc="upper right", fontsize=8.5)
     _clean_spines(ax_delta)
 
-    # (d) Condition number Sample vs LW (log scale)
     _shade_crashes(ax_cond)
     ax_cond.plot(diag["exec_dt"], diag["sample_cond"], color=COLORS["GMV_Sample"], lw=1.6,
                  label=f"Sample Cov κ (Mean {diag['sample_cond'].mean():.0f})")
@@ -305,7 +322,6 @@ def plot_factor_attribution(data: dict) -> Path:
 
     fig, (ax_hm, ax_al) = plt.subplots(1, 2, figsize=(14.4, 6.4), gridspec_kw={"width_ratios": [1.35, 1.0]})
 
-    # Left: 6-factor beta heatmap
     factors = C.FACTOR_REGRESSORS
     betas = np.array([[row[f"beta_{f}"] for f in factors] for _, row in a10.iterrows()])
     pvals = np.array([[row[f"p_{f}"] for f in factors] for _, row in a10.iterrows()])
@@ -333,7 +349,6 @@ def plot_factor_attribution(data: dict) -> Path:
     cbar.set_label("Factor Beta (β)", fontsize=9.5)
     ax_hm.set_title("(A) Ken French 6-Factor Loadings (10 bps; *** p<1%, ** p<5%, * p<10%)", pad=10)
 
-    # Right: Annualized Alpha bar chart with 95% HAC CI + 0 bps gross markers
     y_pos = np.arange(len(a10))
     alphas_10 = a10["alpha_ann"].to_numpy()
     ci_half = 1.96 * a10["alpha_se_ann"].to_numpy()
@@ -394,7 +409,6 @@ def plot_cost_sharpe_decay(data: dict) -> Path:
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.8, 6.0), gridspec_kw={"width_ratios": [1.15, 1.0]})
 
-    # Left: Sharpe decay across 0, 5, 10, 25 bps
     for sk in C.STRATEGY_KEYS:
         sub = perf[perf["strategy"] == sk].sort_values("cost_bps")
         ax1.plot(
@@ -413,7 +427,6 @@ def plot_cost_sharpe_decay(data: dict) -> Path:
     ax1.legend(loc="center left", bbox_to_anchor=(0.01, 0.25), ncol=2, fontsize=8.3, frameon=True)
     _clean_spines(ax1)
 
-    # Right: Annualized cost drag (bps/yr) at 10 bps and 25 bps alongside turnover
     p10 = perf[perf["cost_bps"] == 10].set_index("strategy").loc[C.STRATEGY_KEYS]
     p25 = perf[perf["cost_bps"] == 25].set_index("strategy").loc[C.STRATEGY_KEYS]
     y = np.arange(len(C.STRATEGY_KEYS))
@@ -452,6 +465,144 @@ def plot_cost_sharpe_decay(data: dict) -> Path:
     return out
 
 
+def plot_covariance_stress_and_sectors(data: dict) -> Path:
+    """New v1.1 2-panel diagnostic chart:
+      Panel A (left, stacked vol + log-scale turnover): Sample vs. Ledoit-Wolf GMV across 4 stress regimes.
+      Panel B (right): 100% stacked bar chart of 131-month average GICS sector (+ Cash) weights across 6 strategies.
+    """
+    stress = data["stress"]
+    piv = data["sec_pivot"].set_index("sector")
+
+    reg_keys = ["R1_T252_LO10", "R2_T63_LO10", "R3_T252_UNCON", "R4_T63_UNCON"]
+    reg_xlabels = [
+        "(a) T=252\nLong-Only\n(10% Cap)",
+        "(b) T=63\nLong-Only\n(10% Cap)",
+        "(c) T=252\nUnconstrained\nLong-Short",
+        "(d) T=63\nUnconstrained\nLong-Short",
+    ]
+    s_sub = stress[stress["estimator"] == "Sample"].set_index("regime_key").loc[reg_keys]
+    l_sub = stress[stress["estimator"] == "Ledoit-Wolf"].set_index("regime_key").loc[reg_keys]
+
+    fig = plt.figure(figsize=(16.2, 8.6))
+    outer = gridspec.GridSpec(1, 2, width_ratios=[1.16, 1.0], wspace=0.22,
+                              left=0.080, right=0.835, top=0.895, bottom=0.140)
+    left_gs = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=outer[0], hspace=0.22, height_ratios=[1.0, 1.12])
+
+    ax_v = fig.add_subplot(left_gs[0])
+    ax_t = fig.add_subplot(left_gs[1])
+    ax_sec = fig.add_subplot(outer[1])
+
+    x = np.arange(len(reg_keys))
+    w = 0.37
+
+    # --- Panel A (top): OOS Annualized Volatility ---
+    b1 = ax_v.bar(x - w / 2 - 0.015, s_sub["oos_ann_vol"], width=w, color=COLORS["GMV_Sample"], alpha=0.90,
+                  label="Sample Covariance GMV")
+    b2 = ax_v.bar(x + w / 2 + 0.015, l_sub["oos_ann_vol"], width=w, color=COLORS["GMV_LW"], alpha=0.92,
+                  label="Ledoit-Wolf (2004) GMV")
+    for bar, sr in zip(b1, s_sub["gross_sharpe"]):
+        h = bar.get_height()
+        ax_v.text(bar.get_x() + bar.get_width() / 2, h + 0.0055, f"{h:.2%}\nSR {sr:.2f}",
+                  ha="center", va="bottom", fontsize=7.4, color="#873600", fontweight="bold")
+    for bar, sr in zip(b2, l_sub["gross_sharpe"]):
+        h = bar.get_height()
+        ax_v.text(bar.get_x() + bar.get_width() / 2, h + 0.0055, f"{h:.2%}\nSR {sr:.2f}",
+                  ha="center", va="bottom", fontsize=7.4, color="#4A235A", fontweight="bold")
+    ax_v.set_xticks(x)
+    ax_v.set_xticklabels(["", "", "", ""])
+    ax_v.set_ylim(0.0, 0.315)
+    ax_v.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
+    ax_v.set_ylabel("OOS Ann. Volatility")
+    ax_v.set_title("(A) Covariance-Stress Regimes: OOS Vol & Turnover (Jagannathan–Ma / Ledoit–Wolf)",
+                   pad=10, fontsize=10.8)
+    ax_v.legend(loc="upper left", fontsize=8.6, frameon=True)
+    _clean_spines(ax_v)
+
+    # --- Panel A (bottom): Annual One-Way Turnover (Log Scale) + Gross Leverage ---
+    t1 = ax_t.bar(x - w / 2 - 0.015, s_sub["ann_turnover"] * 100.0, width=w, color=COLORS["GMV_Sample"], alpha=0.86)
+    t2 = ax_t.bar(x + w / 2 + 0.015, l_sub["ann_turnover"] * 100.0, width=w, color=COLORS["GMV_LW"], alpha=0.90)
+    ax_t.set_yscale("log")
+    ax_t.set_ylim(75, 19000)
+    ax_t.yaxis.set_major_formatter(mtick.FuncFormatter(lambda y, _: f"{y:,.0f}%"))
+    for bar, lev in zip(t1, s_sub["mean_gross_leverage"]):
+        h = bar.get_height()
+        lbl = f"{h:,.0f}%" if lev <= 1.01 else f"{h:,.0f}%\n({lev:.1f}× lev)"
+        ax_t.text(bar.get_x() + bar.get_width() / 2, h * 1.13, lbl,
+                  ha="center", va="bottom", fontsize=7.4, color="#873600", fontweight="bold")
+    for bar, lev in zip(t2, l_sub["mean_gross_leverage"]):
+        h = bar.get_height()
+        lbl = f"{h:,.0f}%" if lev <= 1.01 else f"{h:,.0f}%\n({lev:.1f}× lev)"
+        ax_t.text(bar.get_x() + bar.get_width() / 2, h * 1.13, lbl,
+                  ha="center", va="bottom", fontsize=7.4, color="#4A235A", fontweight="bold")
+    ax_t.set_xticks(x)
+    ax_t.set_xticklabels(reg_xlabels, fontsize=8.6)
+    ax_t.set_ylabel("Ann. One-Way Turnover (Log)", labelpad=8)
+    _clean_spines(ax_t)
+
+    # --- Panel B (right): 100% Stacked Bar of 131-Month Average GICS Sector Allocation ---
+    sleeves = list(C.SECTORS.keys()) + ["Cash"]
+    x_s = np.arange(len(C.STRATEGY_KEYS))
+    s_labels = [
+        "Equal-\nWeight",
+        "Inverse-\nVol",
+        "GMV\nSample",
+        "GMV\nLW",
+        "ERC\nParity",
+        "Vol-Tgt\nERC 10%",
+    ]
+    bottom = np.zeros(len(C.STRATEGY_KEYS))
+    for sl in sleeves:
+        vals = np.array([float(piv.at[sl, f"{sk}_mean"]) for sk in C.STRATEGY_KEYS])
+        hatch = "//" if sl == "Cash" else None
+        ec = "#666666" if sl == "Cash" else "white"
+        ax_sec.bar(
+            x_s, vals, bottom=bottom, width=0.62,
+            color=SECTOR_COLORS[sl], edgecolor=ec, linewidth=0.6,
+            hatch=hatch, label=sl,
+        )
+        for i, v in enumerate(vals):
+            if v >= 0.065:
+                txt_col = "#111111" if sl in ("Utilities", "Cash", "Consumer Discretionary") else "white"
+                ax_sec.text(i, bottom[i] + v / 2.0, f"{v:.0%}",
+                            ha="center", va="center", fontsize=7.8, fontweight="bold", color=txt_col)
+        bottom += vals
+
+    ax_sec.set_xticks(x_s)
+    ax_sec.set_xticklabels(s_labels, fontsize=8.8)
+    ax_sec.set_ylim(0.0, 1.02)
+    ax_sec.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
+    ax_sec.set_ylabel("Mean Portfolio Weight (131 Rebalances)")
+    ax_sec.set_title("(B) Average GICS Sector & Cash Allocation", pad=10, fontsize=10.8)
+    # Reverse legend handles so legend matches top-to-bottom visual stacking order
+    handles, labels = ax_sec.get_legend_handles_labels()
+    ax_sec.legend(
+        handles[::-1], labels[::-1],
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.50),
+        ncol=1,
+        fontsize=8.3,
+        frameon=True,
+        title="GICS Sector / Sleeve",
+        title_fontsize=8.6,
+    )
+    _clean_spines(ax_sec)
+
+    fig.suptitle(
+        "Covariance Estimation Stress (Jagannathan–Ma 2003 / Ledoit–Wolf 2004) & GICS Sector Architecture",
+        fontsize=13.6, fontweight="bold", y=0.965,
+    )
+    fig.text(
+        0.015, 0.022,
+        "Left: Unconstrained high-noise (N/T=50/63≈0.79) Sample GMV blows up to 24.94% vol & 5,478% turnover (7.8× lev), while Ledoit-Wolf (δ=0.227) holds 13.32% vol (SR 0.73). "
+        "Right: GMV concentrates ~55% in defensive Staples, Health Care & Utilities vs. 30% in Equal-Weight.",
+        fontsize=8.3, color="#555555", style="italic",
+    )
+    out = CHART_PATHS["stress_sectors"]
+    fig.savefig(out)
+    plt.close(fig)
+    return out
+
+
 # ===========================================================================
 # 3. Multi-Tab Excel Workbook (outputs/portfolio_lab_report.xlsx)
 # ===========================================================================
@@ -460,7 +611,6 @@ def build_excel_workbook(data: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = xlsxwriter.Workbook(str(path))
 
-    # --- Reusable institutional formats
     F = {
         "title": wb.add_format({"bold": True, "font_size": 14, "font_color": "white", "bg_color": "#1B365D",
                                 "align": "left", "valign": "vcenter", "indent": 1}),
@@ -490,6 +640,8 @@ def build_excel_workbook(data: dict) -> Path:
                                  "valign": "vcenter", "bg_color": "#F4F6F9", "border": 1, "border_color": "#D0D7DE"}),
         "dec2": wb.add_format({"font_size": 9.5, "num_format": "0.00", "align": "right", "valign": "vcenter",
                                "border": 1, "border_color": "#E0E0E0"}),
+        "dec2_s": wb.add_format({"font_size": 9.5, "num_format": "+0.00;-0.00;0.00", "align": "right",
+                                 "valign": "vcenter", "border": 1, "border_color": "#E0E0E0"}),
         "dec2_b": wb.add_format({"bold": True, "font_size": 9.5, "num_format": "0.00", "align": "right",
                                  "valign": "vcenter", "bg_color": "#F4F6F9", "border": 1, "border_color": "#D0D7DE"}),
         "dec3": wb.add_format({"font_size": 9.5, "num_format": "0.000", "align": "right", "valign": "vcenter",
@@ -523,7 +675,11 @@ def build_excel_workbook(data: dict) -> Path:
     diag = data["diag"]
     attr = data["attr_all"]
     vd = data["vd"]
+    active_ew = data["active_ew"]
+    sharpe_tests = data["sharpe_tests"]
     crash = data["crash"]
+    stress = data["stress"]
+    sec_pivot = data["sec_pivot"]
     bt_meta = data["bt_meta"]
     econ_meta = data["econ_meta"]
 
@@ -566,7 +722,7 @@ def build_excel_workbook(data: dict) -> Path:
         sub["ord"] = sub["strategy"].map({k: i for i, k in enumerate(C.ALL_SERIES_KEYS)})
         sub = sub.sort_values("ord").reset_index(drop=True)
 
-        spy_row_idx = hr + 1 + len(C.STRATEGY_KEYS)  # 0-based row of SPY
+        spy_row_idx = hr + 1 + len(C.STRATEGY_KEYS)
         spy_cagr_cell = xl_rowcol_to_cell(spy_row_idx, 2, row_abs=True, col_abs=True)
         spy_cagr_val = float(sub.loc[sub["strategy"] == "SPY", "cagr"].iloc[0])
 
@@ -598,7 +754,6 @@ def build_excel_workbook(data: dict) -> Path:
             ws.write_number(r, 13, row["beta_vs_spy"], F["dec2"])
             ws.write_number(r, 14, row["info_ratio_vs_spy"], F["dec2"])
 
-        # Strategy-only average row (excludes SPY)
         avg_r = spy_row_idx + 1
         ws.set_row(avg_r, 19)
         first_s = hr + 1
@@ -628,9 +783,53 @@ def build_excel_workbook(data: dict) -> Path:
 
     next_r = write_perf_block(ws1, 5, "1. Institutional Base Case — 10 bps One-Way Transaction Cost (SPY Cost-Free)", 10)
     next_r = write_perf_block(ws1, next_r, "2. Gross Performance — 0 bps One-Way Transaction Cost", 0)
-    ws1.insert_image(next_r, 0, str(CHART_PATHS["wealth"]), {"x_scale": 0.62, "y_scale": 0.62})
+
+    # Section 3: Ledoit-Wolf (2008) Analytical HAC Sharpe-Ratio Difference Tests
+    ws1.set_row(next_r, 22)
+    ws1.merge_range(
+        next_r, 0, next_r, 14,
+        "3. Ledoit-Wolf (2008) Analytical HAC Sharpe-Ratio Difference Tests (10 bps Full Sample, N=2,737, Bartlett maxlags=8)",
+        F["sec"],
+    )
+    st_hdrs = ["Strategy", "Benchmark", "SR (Strat)", "SR (Bench)", "Δ Sharpe", "HAC SE", "z-stat", "Two-Sided p"]
+    hr_st = next_r + 1
+    ws1.set_row(hr_st, 24)
+    # Left block cols 0..6 (vs EW) and Right block cols 8..14 (vs SPY)
+    for c_off, grp_lbl in [(0, "vs. Equal-Weight (1/N)"), (8, "vs. SPY Benchmark")]:
+        ws1.write(hr_st, c_off, f"Strategy ({grp_lbl})", F["hdr_l"])
+        ws1.write(hr_st, c_off + 1, "SR (Strat)", F["hdr"])
+        ws1.write(hr_st, c_off + 2, "SR (Bench)", F["hdr"])
+        ws1.write(hr_st, c_off + 3, "Δ Sharpe", F["hdr"])
+        ws1.write(hr_st, c_off + 4, "HAC SE", F["hdr"])
+        ws1.write(hr_st, c_off + 5, "z-stat", F["hdr"])
+        ws1.write(hr_st, c_off + 6, "p-value", F["hdr"])
+
+    st_ew = sharpe_tests[sharpe_tests["comparison_group"] == "vs_EW"].reset_index(drop=True)
+    st_spy = sharpe_tests[sharpe_tests["comparison_group"] == "vs_SPY"].reset_index(drop=True)
+    n_st = max(len(st_ew), len(st_spy))
+    for i in range(n_st):
+        r = hr_st + 1 + i
+        ws1.set_row(r, 19)
+        for c_off, df_blk in [(0, st_ew), (8, st_spy)]:
+            if i < len(df_blk):
+                row = df_blk.iloc[i]
+                ws1.write(r, c_off, row["label"], F["txt_b"] if row["strategy"] == "SPY" else F["txt"])
+                ws1.write_number(r, c_off + 1, float(row["sr_1"]), F["dec3"])
+                ws1.write_number(r, c_off + 2, float(row["sr_2"]), F["dec3"])
+                c1 = xl_rowcol_to_cell(r, c_off + 1)
+                c2 = xl_rowcol_to_cell(r, c_off + 2)
+                cd = xl_rowcol_to_cell(r, c_off + 3)
+                cse = xl_rowcol_to_cell(r, c_off + 4)
+                ws1.write_formula(r, c_off + 3, f"={c1}-{c2}", F["dec3_s"], value=float(row["delta_sharpe"]))
+                ws1.write_number(r, c_off + 4, float(row["hac_se"]), F["dec3"])
+                ws1.write_formula(r, c_off + 5, f"=IF({cse}=0,0,{cd}/{cse})", F["dec2_s"], value=float(row["z_stat"]))
+                ws1.write_number(r, c_off + 6, float(row["p_value"]), F["dec4"])
+
+    ws1.insert_image(hr_st + 1 + n_st + 2, 0, str(CHART_PATHS["wealth"]), {"x_scale": 0.62, "y_scale": 0.62})
     ws1.set_column(0, 0, 32)
-    ws1.set_column(1, 14, 12.2)
+    ws1.set_column(1, 7, 12.2)
+    ws1.set_column(8, 8, 30)
+    ws1.set_column(9, 14, 12.2)
     ws1.freeze_panes(7, 1)
 
     # =======================================================================
@@ -666,7 +865,6 @@ def build_excel_workbook(data: dict) -> Path:
         drag25 = float((sub.at[0, "cagr"] - sub.at[25, "cagr"]) * 10_000.0)
         ws2.write_formula(r, 6, f"=({c0}-{c25})*10000", F["dec1"], value=drag25)
 
-    # Full 24-row grid
     g_start = 13
     ws2.merge_range(g_start, 0, g_start, 10, "2. Complete Strategy × Transaction Cost Grid (24 Paths + SPY)", F["sec"])
     g_headers = [
@@ -705,13 +903,13 @@ def build_excel_workbook(data: dict) -> Path:
     ws3 = wb.add_worksheet("Factor_Attribution")
     add_banner(
         ws3,
-        "Ken French 5-Factor + Momentum Daily OLS Attribution (Newey-West HAC)",
+        "Ken French 5-Factor + Momentum Daily OLS Attribution & Active EW Attribution (Newey-West HAC)",
         f"Exact overlap window: {econ_meta['ols_overlap_start']} to {econ_meta['ols_overlap_end']} "
         f"(N={econ_meta['ols_n_obs']:,} daily obs, 0 proxy RF days, Bartlett kernel maxlags={econ_meta['hac_maxlags']}).",
         18,
     )
 
-    def write_ols_block(start_r: int, heading: str, bps: int) -> int:
+    def write_ols_block(start_r: int, heading: str, bps: int) -> tuple[int, int]:
         ws3.merge_range(start_r, 0, start_r, 17, heading, F["sec"])
         hdrs = [
             "Strategy", "Ann. Alpha", "Alpha t", "Alpha p",
@@ -740,13 +938,54 @@ def build_excel_workbook(data: dict) -> Path:
                 col_c += 2
             ws3.write_number(r, 16, row["r2"], F["dec4"])
             ws3.write_number(r, 17, row["resid_vol_ann"], F["pct2"])
-        return hr + 1 + len(sub) + 1
+        return hr + 1 + len(sub) + 1, hr + 1  # next row, first data row (EW)
 
-    r3 = write_ols_block(3, "1. Base Case (10 bps One-Way; SPY Cost-Free) — Newey-West HAC Estimates", 10)
-    r3 = write_ols_block(r3, "2. Gross (0 bps One-Way) — Newey-West HAC Estimates", 0)
+    r3, base10_ew_row = write_ols_block(3, "1. Base Case (10 bps One-Way; SPY Cost-Free) — Newey-West HAC Estimates", 10)
+    r3, _ = write_ols_block(r3, "2. Gross (0 bps One-Way) — Newey-West HAC Estimates", 0)
 
-    # Variance decomposition table
-    ws3.merge_range(r3, 0, r3, 10, "3. Exact Euler Variance Decomposition (10 bps Base Case; Sums Identically to 100.0%)", F["sec"])
+    # Section 3: Active Factor Attribution vs. Equal-Weight (R_strategy - R_EW, 10 bps)
+    ws3.merge_range(
+        r3, 0, r3, 17,
+        "3. Active 6-Factor Attribution vs. Equal-Weight (R_strategy − R_EW, 10 bps Base Case; Cancels First-Order Survivorship Bias)",
+        F["sec"],
+    )
+    act_hdrs = [
+        "Strategy (vs. EW)", "Active Alpha\n(Ann.)", "Alpha t", "Alpha p",
+        "ΔMkt-RF β", "ΔMkt-RF t", "ΔSMB β", "ΔSMB t", "ΔHML β", "ΔHML t",
+        "ΔRMW β", "ΔRMW t", "ΔCMA β", "ΔCMA t", "ΔMom β", "ΔMom t", "Active R²", "Linearity\nCheck (α)",
+    ]
+    ws3.set_row(r3 + 1, 26)
+    for c, h in enumerate(act_hdrs):
+        ws3.write(r3 + 1, c, h, F["hdr_l"] if c == 0 else F["hdr"])
+
+    ew_alpha_cell = xl_rowcol_to_cell(base10_ew_row, 1, row_abs=True, col_abs=True)
+    act_sorted = active_ew.copy()
+    act_sorted["ord"] = act_sorted["strategy"].map({k: i for i, k in enumerate(C.ALL_SERIES_KEYS)})
+    act_sorted = act_sorted.sort_values("ord").reset_index(drop=True)
+    for i, row in act_sorted.iterrows():
+        r = r3 + 2 + i
+        ws3.set_row(r, 19)
+        is_spy = row["strategy"] == "SPY"
+        ws3.write(r, 0, row["label"], F["txt_b"] if is_spy else F["txt"])
+        ws3.write_number(r, 1, row["alpha_ann"], F["pct2_s"])
+        ws3.write_number(r, 2, row["alpha_t"], F["dec2"])
+        ws3.write_number(r, 3, row["alpha_p"], F["dec4"])
+        col_c = 4
+        for f in C.FACTOR_REGRESSORS:
+            ws3.write_number(r, col_c, row[f"beta_{f}"], F["dec3_s"])
+            ws3.write_number(r, col_c + 1, row[f"t_{f}"], F["dec2"])
+            col_c += 2
+        ws3.write_number(r, 16, row["r2"], F["dec4"])
+        # Live OLS linearity check against Block 1: active_alpha - (strat_alpha - ew_alpha) == 0.00%
+        strat_block1_row = base10_ew_row + int(row["ord"])
+        strat_alpha_cell = xl_rowcol_to_cell(strat_block1_row, 1)
+        act_alpha_cell = xl_rowcol_to_cell(r, 1)
+        ws3.write_formula(r, 17, f"={act_alpha_cell}-({strat_alpha_cell}-{ew_alpha_cell})", F["pct2_s"], value=0.0)
+
+    r3 = r3 + 2 + len(act_sorted) + 1
+
+    # Section 4: Variance Decomposition
+    ws3.merge_range(r3, 0, r3, 10, "4. Exact Euler Variance Decomposition (10 bps Base Case; Sums Identically to 100.0%)", F["sec"])
     vd_hdrs = ["Strategy", "Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom", "Total Factor\n(= R²)", "Idiosyncratic\n(= 1 - R²)", "Total Check"]
     ws3.set_row(r3 + 1, 26)
     for c, h in enumerate(vd_hdrs):
@@ -769,7 +1008,7 @@ def build_excel_workbook(data: dict) -> Path:
 
     ws3.insert_image(r3 + 2 + len(vd_sorted) + 2, 0, str(CHART_PATHS["factors"]), {"x_scale": 0.60, "y_scale": 0.60})
     ws3.set_column(0, 0, 32)
-    ws3.set_column(1, 17, 10.5)
+    ws3.set_column(1, 17, 11.0)
     ws3.freeze_panes(5, 1)
 
     # =======================================================================
@@ -848,7 +1087,7 @@ def build_excel_workbook(data: dict) -> Path:
     ws5 = wb.add_worksheet("Monthly_Weights_&_Turnover")
     add_banner(
         ws5,
-        "Latest Portfolio Target Weights, GICS Sector Allocation & 131-Month Turnover Audit",
+        "Latest Portfolio Target Weights, 131-Month GICS Sector Allocation & Turnover Audit",
         f"Latest rebalance: Decision T = {bt_meta['last_decision_date']}, Execution E = {bt_meta['last_exec_date']} close "
         "(100% long-only, 10% GMV single-stock cap, exact 2.00% ERC risk-contribution parity).",
         17,
@@ -856,7 +1095,7 @@ def build_excel_workbook(data: dict) -> Path:
     lw_df = data["latest_w"]
     erc_rc = data["erc_rc"]
 
-    # Left table: Latest weights (50 tickers + Cash) -> rows 5..55
+    # Section 1 (Left): Latest weights (50 tickers + Cash) -> rows 5..55
     ws5.merge_range(3, 0, 3, 7, f"1. Latest Target Weights (Exec {bt_meta['last_exec_date']})", F["sec"])
     w_hdrs = ["Ticker", "GICS Sector"] + [SHORT_LABELS[sk] for sk in C.STRATEGY_KEYS]
     ws5.set_row(4, 26)
@@ -885,8 +1124,8 @@ def build_excel_workbook(data: dict) -> Path:
         ws5.write_formula(tot_r, c, f"=SUM({rng_all})", F["pct2_b"], value=float(lw_df[sk].sum()))
         ws5.write_formula(max_r, c, f"=MAX({rng_eq})", F["pct2_b"], value=float(lw_df.iloc[:-1][sk].max()))
 
-    # Right table: Sector breakdown via =SUMIF(...) + ERC Parity summary
-    ws5.merge_range(3, 9, 3, 16, "2. GICS Sector Weights via Live Excel =SUMIF() Formulas", F["sec"])
+    # Section 2 (Right top): Latest GICS Sector Weights via live =SUMIF()
+    ws5.merge_range(3, 9, 3, 16, "2. Latest GICS Sector Weights via Live Excel =SUMIF() Formulas", F["sec"])
     ws5.write(4, 9, "GICS Sector", F["hdr_l"])
     ws5.write(4, 10, "# Stocks", F["hdr"])
     for j, sk in enumerate(C.STRATEGY_KEYS):
@@ -913,20 +1152,62 @@ def build_excel_workbook(data: dict) -> Path:
         rng_s = f"{xl_rowcol_to_cell(5, c)}:{xl_rowcol_to_cell(sec_tot_r - 1, c)}"
         ws5.write_formula(sec_tot_r, c, f"=SUM({rng_s})", F["pct2_b"], value=1.0)
 
-    # ERC Risk Contribution Audit compact block under Sector table
-    erc_r = sec_tot_r + 2
-    ws5.merge_range(erc_r, 9, erc_r, 16, "3. Latest ERC Risk-Contribution Parity Audit (Target = 2.00% / Stock)", F["sec"])
+    # Section 3 (Right middle): Full 131-Month Average (Min / Max) GICS Sector Allocation
+    avg_sec_r = sec_tot_r + 2
+    ws5.merge_range(avg_sec_r, 9, avg_sec_r, 16, "3. 131-Month Average GICS Sector & Cash Allocation (All 6 Strategies)", F["sec"])
+    ws5.write(avg_sec_r + 1, 9, "GICS Sector / Sleeve", F["hdr_l"])
+    ws5.write(avg_sec_r + 1, 10, "# Stocks", F["hdr"])
+    for j, sk in enumerate(C.STRATEGY_KEYS):
+        ws5.write(avg_sec_r + 1, 11 + j, SHORT_LABELS[sk], F["hdr"])
+    for i, row in sec_pivot.iterrows():
+        r = avg_sec_r + 2 + i
+        is_cash = row["sector"] == "Cash"
+        ws5.write(r, 9, row["sector"], F["txt_b"] if is_cash else F["txt"])
+        ws5.write_number(r, 10, int(row["n_stocks"]), F["int"])
+        for j, sk in enumerate(C.STRATEGY_KEYS):
+            ws5.write_number(r, 11 + j, float(row[f"{sk}_mean"]), F["pct2_b"] if is_cash else F["pct2"])
+    avg_sec_tot = avg_sec_r + 2 + len(sec_pivot)
+    ws5.write(avg_sec_tot, 9, "TOTAL CHECK (= 100.00%)", F["txt_b"])
+    ws5.write_formula(avg_sec_tot, 10, f"=SUM(K{avg_sec_r + 3}:K{avg_sec_tot})", F["int"], value=50)
+    for j, sk in enumerate(C.STRATEGY_KEYS):
+        c = 11 + j
+        rng_m = f"{xl_rowcol_to_cell(avg_sec_r + 2, c)}:{xl_rowcol_to_cell(avg_sec_tot - 1, c)}"
+        ws5.write_formula(avg_sec_tot, c, f"=SUM({rng_m})", F["pct2_b"], value=1.0)
+
+    # Section 4 (Right lower): Min–Max GICS Sector Range (GMV-LW, ERC, VT-ERC) & ERC Parity Audit
+    rng_r = avg_sec_tot + 2
+    ws5.merge_range(rng_r, 9, rng_r, 16, "4. 131-Month Min / Max Sector Weight Ranges (GMV-LW, ERC, Vol-Target ERC)", F["sec"])
+    ws5.write(rng_r + 1, 9, "GICS Sector / Sleeve", F["hdr_l"])
+    ws5.write(rng_r + 1, 10, "GMV-LW Min", F["hdr"])
+    ws5.write(rng_r + 1, 11, "GMV-LW Max", F["hdr"])
+    ws5.write(rng_r + 1, 12, "ERC Min", F["hdr"])
+    ws5.write(rng_r + 1, 13, "ERC Max", F["hdr"])
+    ws5.write(rng_r + 1, 14, "VT-ERC Min", F["hdr"])
+    ws5.write(rng_r + 1, 15, "VT-ERC Max", F["hdr"])
+    ws5.write(rng_r + 1, 16, "IVP Max", F["hdr"])
+    for i, row in sec_pivot.iterrows():
+        r = rng_r + 2 + i
+        ws5.write(r, 9, row["sector"], F["txt"])
+        ws5.write_number(r, 10, float(row["GMV_LW_min"]), F["pct2"])
+        ws5.write_number(r, 11, float(row["GMV_LW_max"]), F["pct2"])
+        ws5.write_number(r, 12, float(row["ERC_min"]), F["pct2"])
+        ws5.write_number(r, 13, float(row["ERC_max"]), F["pct2"])
+        ws5.write_number(r, 14, float(row["ERC_VolTarget_10pct_min"]), F["pct2"])
+        ws5.write_number(r, 15, float(row["ERC_VolTarget_10pct_max"]), F["pct2"])
+        ws5.write_number(r, 16, float(row["IVP_max"]), F["pct2"])
+
+    # Section 5 (Right bottom, below min/max): Latest ERC Parity Audit
+    erc_r = rng_r + 2 + len(sec_pivot) + 2
+    ws5.merge_range(erc_r, 9, erc_r, 16, "5. ERC Risk-Contribution Parity & Vol-Target Audit", F["sec"])
     ws5.write(erc_r + 1, 9, "Metric", F["hdr_l"])
     ws5.write(erc_r + 1, 10, "Value", F["hdr"])
     ws5.merge_range(erc_r + 1, 11, erc_r + 1, 16, "Audit Verification", F["hdr_l"])
     erc_summary_rows = [
         ("Target Risk Share (1 / 50)", 0.02, F["pct2"], "Exact equal marginal-to-total risk budget across 50 stocks"),
-        ("Min Stock Risk Share (Latest)", float(erc_rc["Risk_Share"].min()), F["pct2"], "Matches 2.0000% to machine precision"),
-        ("Max Stock Risk Share (Latest)", float(erc_rc["Risk_Share"].max()), F["pct2"], "Matches 2.0000% to machine precision"),
+        ("Min / Max Stock Risk Share (Latest)", float(erc_rc["Risk_Share"].min()), F["pct2"], f"Range {erc_rc['Risk_Share'].min():.6%}..{erc_rc['Risk_Share'].max():.6%}"),
         ("Max Relative RC Error (All 131 Mos)", float(diag["erc_max_rel_rc_err"].max()), F["sci"], "Strict gate < 1.00E-08 PASS"),
         ("Latest Vol-Target 63d Realized Vol", float(diag["vt_vol_63d"].iloc[-1]), F["pct2"], "Trailing 63d ERC vol strictly <= 2026-10-30"),
-        ("Latest Vol-Target Risky Scale s_T", float(diag["vt_scale"].iloc[-1]), F["pct2"], "Unlevered min(1.0, 10% / vol_63d)"),
-        ("Latest Vol-Target Cash Weight", float(diag["vt_cash"].iloc[-1]), F["pct2"], "Earns daily Ken French RF (1 - s_T)"),
+        ("Latest Vol-Target Scale / Cash", float(diag["vt_scale"].iloc[-1]), F["pct2"], f"Cash sleeve = {diag['vt_cash'].iloc[-1]:.2%} earning daily Ken French RF"),
     ]
     for i, (m_lbl, m_val, m_fmt, m_note) in enumerate(erc_summary_rows):
         r = erc_r + 2 + i
@@ -934,9 +1215,9 @@ def build_excel_workbook(data: dict) -> Path:
         ws5.write_number(r, 10, m_val, m_fmt)
         ws5.merge_range(r, 11, r, 16, m_note, F["txt"])
 
-    # Full 131-month turnover & Effective N history below row 59
-    hist_r = max_r + 3
-    ws5.merge_range(hist_r, 0, hist_r, 16, "4. Complete 131-Month Rebalance History: Drift-Adjusted One-Way Turnover, Effective N & Vol-Target Scale", F["sec"])
+    # Section 6 (Full width below both left and right blocks): 131-month Turnover History
+    hist_r = max(max_r, erc_r + 2 + len(erc_summary_rows)) + 2
+    ws5.merge_range(hist_r, 0, hist_r, 16, "6. Complete 131-Month Rebalance History: Drift-Adjusted One-Way Turnover, Effective N & Vol-Target Scale", F["sec"])
     h_hdrs = [
         "Decision (T)", "Execution (E)", "Initial\nBuild?",
         "TO: EW", "TO: IVP", "TO: GMV-S", "TO: GMV-LW", "TO: ERC", "TO: VT-ERC",
@@ -949,7 +1230,7 @@ def build_excel_workbook(data: dict) -> Path:
 
     ongoing_df = diag[~diag["is_initial_build"]]
     first_data_r = hist_r + 2
-    first_ongoing_r = first_data_r + 1  # row 0 is initial build
+    first_ongoing_r = first_data_r + 1
     last_data_r = first_data_r + len(diag) - 1
 
     for i, row in diag.iterrows():
@@ -964,7 +1245,6 @@ def build_excel_workbook(data: dict) -> Path:
         ws5.write_number(r, 15, float(row["vt_vol_63d"]), F["pct2"])
         ws5.write_number(r, 16, float(row["vt_cash"]), F["pct2"])
 
-    # Summary rows (Ongoing Monthly Mean & Annualized Turnover)
     m_avg_r = last_data_r + 1
     ann_r = last_data_r + 2
     ws5.write(m_avg_r, 0, "ONGOING MEAN", F["txt_b"])
@@ -1005,20 +1285,20 @@ def build_excel_workbook(data: dict) -> Path:
     ws6 = wb.add_worksheet("Ledoit_Wolf_Diagnostics")
     add_banner(
         ws6,
-        "Ledoit-Wolf (2004) Shrinkage vs. Sample Covariance GMV Diagnostics",
+        "Ledoit-Wolf (2004) Shrinkage, Jagannathan-Ma (2003) Covariance-Stress Proof & Monthly Diagnostics",
         "Hand-rolled NumPy shrinkage toward scaled identity μ·I (cross-checked against sklearn.covariance.LedoitWolf within 1e-10).",
         13,
     )
-    ws6.merge_range(3, 0, 3, 6, "1. Out-of-Sample Summary Comparison (10 bps Base Case)", F["sec"])
+    ws6.merge_range(3, 0, 3, 3, "1. Baseline Out-of-Sample Summary (T=252, 10% Cap, 10 bps)", F["sec"])
     ws6.set_row(4, 24)
-    for c, h in enumerate(["Diagnostic Metric", "GMV — Sample Cov", "GMV — Ledoit-Wolf", "Difference (LW − Sample)"]):
+    for c, h in enumerate(["Diagnostic Metric", "GMV — Sample Cov", "GMV — Ledoit-Wolf", "Diff (LW − Sample)"]):
         ws6.write(4, c, h, F["hdr_l"] if c == 0 else F["hdr"])
 
     p10_map = perf[perf["cost_bps"] == 10].set_index("strategy")
     comp_rows = [
         ("OOS CAGR (10 bps)", p10_map.at["GMV_Sample", "cagr"], p10_map.at["GMV_LW", "cagr"], F["pct2"], F["pct2_s"]),
         ("OOS Annualized Volatility", p10_map.at["GMV_Sample", "ann_vol"], p10_map.at["GMV_LW", "ann_vol"], F["pct2"], F["pct2_s"]),
-        ("OOS Sharpe Ratio (10 bps)", p10_map.at["GMV_Sample", "sharpe"], p10_map.at["GMV_LW", "sharpe"], F["dec2"], F["dec2"]),
+        ("OOS Sharpe Ratio (10 bps)", p10_map.at["GMV_Sample", "sharpe"], p10_map.at["GMV_LW", "sharpe"], F["dec2"], F["dec2_s"]),
         ("Annualized One-Way Turnover", p10_map.at["GMV_Sample", "ann_turnover"], p10_map.at["GMV_LW", "ann_turnover"], F["pct2"], F["pct2_s"]),
         ("Annualized Cost Drag @ 10 bps (bps/yr)", p10_map.at["GMV_Sample", "ann_cost_drag_bps"], p10_map.at["GMV_LW", "ann_cost_drag_bps"], F["dec1"], F["dec1"]),
         ("Average Effective N", p10_map.at["GMV_Sample", "avg_effective_n"], p10_map.at["GMV_LW", "avg_effective_n"], F["dec1"], F["dec1"]),
@@ -1036,9 +1316,82 @@ def build_excel_workbook(data: dict) -> Path:
 
     ws6.insert_image(3, 5, str(CHART_PATHS["gmv_lw"]), {"x_scale": 0.48, "y_scale": 0.48})
 
-    # Monthly diagnostics table below chart
-    lw_start = 26
-    ws6.merge_range(lw_start, 0, lw_start, 12, "2. Monthly Ledoit-Wolf Shrinkage & Conditioning Time Series (All 131 Rebalances)", F["sec"])
+    # Section 2: 4-Regime Covariance-Stress Diagnostic Table (Jagannathan & Ma 2003 / Ledoit & Wolf 2004)
+    st_r = 25
+    ws6.merge_range(
+        st_r, 0, st_r, 12,
+        "2. 4-Regime Covariance-Stress Diagnostic (Jagannathan & Ma 2003 / Ledoit & Wolf 2004 Proof; Gross 0 bps, 2016–2026)",
+        F["sec"],
+    )
+    st_hdrs = [
+        "Stress Regime", "Estimator", "Window\n(T days)", "N / T\nRatio", "OOS Ann.\nVol",
+        "Gross\nCAGR", "Gross\nSharpe", "Max DD", "Ann. One-Way\nTurnover", "Mean Gross\nLeverage",
+        "Max Gross\nLeverage", "Mean LW\nDelta δ", "Mean Cond.\nNumber κ",
+    ]
+    ws6.set_row(st_r + 1, 26)
+    for c, h in enumerate(st_hdrs):
+        ws6.write(st_r + 1, c, h, F["hdr_l"] if c < 2 else F["hdr"])
+
+    for i, row in stress.iterrows():
+        r = st_r + 2 + i
+        ws6.set_row(r, 19)
+        is_lw = row["estimator"] == "Ledoit-Wolf"
+        ws6.write(r, 0, row["regime_label"], F["txt_b"] if is_lw else F["txt"])
+        ws6.write(r, 1, row["estimator"], F["txt_b"] if is_lw else F["txt"])
+        ws6.write_number(r, 2, int(row["window_days"]), F["int"])
+        ws6.write_number(r, 3, float(row["n_over_t"]), F["dec2"])
+        ws6.write_number(r, 4, float(row["oos_ann_vol"]), F["pct2_b"] if is_lw else F["pct2"])
+        ws6.write_number(r, 5, float(row["gross_cagr"]), F["pct2"])
+        ws6.write_number(r, 6, float(row["gross_sharpe"]), F["dec2_b"] if is_lw else F["dec2"])
+        ws6.write_number(r, 7, float(row["max_dd"]), F["pct2"])
+        ws6.write_number(r, 8, float(row["ann_turnover"]), F["pct2_b"] if is_lw else F["pct2"])
+        ws6.write_number(r, 9, float(row["mean_gross_leverage"]), F["dec2"])
+        ws6.write_number(r, 10, float(row["max_gross_leverage"]), F["dec2"])
+        if is_lw:
+            ws6.write_number(r, 11, float(row["mean_lw_delta"]), F["dec4"])
+        else:
+            ws6.write(r, 11, "—", F["ctr"])
+        ws6.write_number(r, 12, float(row["mean_cond_num"]), F["dec1"])
+
+    # Live Excel LW-vs-Sample improvement summary rows right below stress table
+    imp_r = st_r + 2 + len(stress) + 1
+    ws6.merge_range(imp_r, 0, imp_r, 6, "3. Ledoit-Wolf Shrinkage Gain by Stress Regime (Live Excel Formulas)", F["sec"])
+    ws6.set_row(imp_r + 1, 24)
+    for c, h in enumerate([
+        "Stress Regime", "Vol Change\n(LW − Sample)", "Sharpe Gain\n(LW − Sample)",
+        "Turnover Change\n(LW − Sample)", "Leverage Ratio\n(Sample / LW)", "κ Reduction\n(Sample / LW)",
+        "LW Shrinkage δ",
+    ]):
+        ws6.write(imp_r + 1, c, h, F["hdr_l"] if c == 0 else F["hdr"])
+
+    for k in range(4):
+        r_s = st_r + 2 + 2 * k
+        r_l = r_s + 1
+        r_out = imp_r + 2 + k
+        ws6.set_row(r_out, 19)
+        s_row = stress.iloc[2 * k]
+        l_row = stress.iloc[2 * k + 1]
+        ws6.write(r_out, 0, l_row["regime_label"], F["txt"])
+        ws6.write_formula(r_out, 1, f"={xl_rowcol_to_cell(r_l, 4)}-{xl_rowcol_to_cell(r_s, 4)}", F["pct2_s"],
+                          value=float(l_row["oos_ann_vol"] - s_row["oos_ann_vol"]))
+        ws6.write_formula(r_out, 2, f"={xl_rowcol_to_cell(r_l, 6)}-{xl_rowcol_to_cell(r_s, 6)}", F["dec2_s"],
+                          value=float(l_row["gross_sharpe"] - s_row["gross_sharpe"]))
+        ws6.write_formula(r_out, 3, f"={xl_rowcol_to_cell(r_l, 8)}-{xl_rowcol_to_cell(r_s, 8)}", F["pct2_s"],
+                          value=float(l_row["ann_turnover"] - s_row["ann_turnover"]))
+        ws6.write_formula(r_out, 4, f"={xl_rowcol_to_cell(r_s, 9)}/{xl_rowcol_to_cell(r_l, 9)}", F["dec2"],
+                          value=float(s_row["mean_gross_leverage"] / l_row["mean_gross_leverage"]))
+        ws6.write_formula(r_out, 5, f"={xl_rowcol_to_cell(r_s, 12)}/{xl_rowcol_to_cell(r_l, 12)}", F["dec2"],
+                          value=float(s_row["mean_cond_num"] / l_row["mean_cond_num"]))
+        ws6.write_formula(r_out, 6, f"={xl_rowcol_to_cell(r_l, 11)}", F["dec4"],
+                          value=float(l_row["mean_lw_delta"]))
+
+    # Embed new Chart 5 cleanly right below Section 3
+    ch5_r = imp_r + 7
+    ws6.insert_image(ch5_r, 0, str(CHART_PATHS["stress_sectors"]), {"x_scale": 0.56, "y_scale": 0.56})
+
+    # Section 4: Full 131-month time series safely below Chart 5
+    lw_start = ch5_r + 25
+    ws6.merge_range(lw_start, 0, lw_start, 12, "4. Monthly Ledoit-Wolf Shrinkage & Conditioning Time Series (All 131 Rebalances)", F["sec"])
     lw_hdrs = [
         "Decision (T)", "Execution (E)", "Obs", "Shrinkage δ", "Target μ\n(Ann. Vol)",
         "Sample κ", "LW κ", "κ Reduction\n(Sample/LW)", "Sample GMV\nTurnover", "LW GMV\nTurnover",
@@ -1067,7 +1420,7 @@ def build_excel_workbook(data: dict) -> Path:
         ws6.write_number(r, 11, float(row["eff_n_GMV_LW"]), F["dec1"])
         ws6.write_number(r, 12, float(row["erc_max_rel_rc_err"]), F["sci"])
 
-    ws6.set_column(0, 0, 34)
+    ws6.set_column(0, 0, 38)
     ws6.set_column(1, 3, 18)
     ws6.set_column(4, 12, 13.5)
     ws6.freeze_panes(5, 1)
@@ -1079,18 +1432,20 @@ def build_excel_workbook(data: dict) -> Path:
     add_banner(
         ws7,
         "Locked Methodology, Disclosures & Phase 1 Zero-Silent-Drop QA Audit",
-        "100% deterministic, zero-ML/LLM, zero-lookahead design per SPEC.md (v1.0).",
+        "100% deterministic, zero-ML/LLM, zero-lookahead design per SPEC.md (v1.1).",
         7,
     )
     ws7.merge_range(3, 0, 3, 6, "1. Locked Design Rules & Explicit Disclosures", F["sec"])
     meth_rows = [
-        ("Determinism", "Pure closed-form & convex optimization (NumPy/SciPy/statsmodels). Single-threaded BLAS pinned; zero randomness, zero ML, zero LLM."),
+        ("Determinism", "Pure closed-form & convex optimization (NumPy/SciPy/statsmodels). Single-threaded BLAS pinned; zero randomness, zero bootstrap, zero ML, zero LLM."),
         ("Universe & Survivorship Bias", "50 continuously listed US large-caps across 10 GICS sectors + SPY benchmark. EX-POST SURVIVORSHIP BIAS: today's blue chips backtested over 2015–2026 inflate absolute returns and factor alphas vs. point-in-time indices."),
         ("Walk-Forward Timing", "2015 calendar year burn-in (no P&L). Weights estimated strictly on returns <= month-end date T (trailing 252d; 251d on initial 2015-12-31). Executed at T+1 close (first exec 2016-01-04; OOS daily P&L 2016-01-05..2026-11-20)."),
         ("Buy-and-Hold Drift & Costs", "Weights drift daily between rebalances. One-way turnover TO_E = 0.5 * sum_i |w*_i - w^drift_i| (equity sleeve). Proportional cost = c * sum_i |w*_i - w^drift_i| deducted from NAV at close of E across c in {0, 5, 10, 25} bps; cash leg free."),
-        ("6 Strategies", "(1) EW (1/50); (2) IVP (1/sigma_i, 252d); (3) GMV-Sample (long-only, 10% cap, 252d sample cov); (4) GMV-LW (hand-rolled Ledoit-Wolf 2004, 10% cap); (5) ERC (log-barrier damped Newton, RC parity < 1e-12); (6) Unlevered 10% Vol-Targeted ERC (63d realized vol <= T, scale = min(1, 10%/vol_63d), cash earns daily Ken French RF)."),
+        ("6 Core Strategies", "(1) EW (1/50); (2) IVP (1/sigma_i, 252d); (3) GMV-Sample (long-only, 10% cap, 252d sample cov); (4) GMV-LW (hand-rolled Ledoit-Wolf 2004, 10% cap); (5) ERC (log-barrier damped Newton, RC parity < 1e-12); (6) Unlevered 10% Vol-Targeted ERC (63d realized vol <= T, scale = min(1, 10%/vol_63d), cash earns daily Ken French RF)."),
         ("Ken French RF Lag", f"Published Ken French 5F + Mom files end {econ_meta['ols_overlap_end']} (37 NYSE sessions before 2026-11-20). Factor OLS uses strictly the exact overlap (2016-01-05..2026-09-30, 0 proxy days). Trailing 37 days carry forward last published RF ({bt_meta['held_rf_daily_value']:.4%}/day) and are explicitly flagged."),
-        ("Econometrics", f"Daily excess-return OLS against Mkt-RF, SMB, HML, RMW, CMA, Mom with Newey-West HAC SEs (Bartlett kernel, automatic maxlags = floor(4*(T/100)^(2/9)) = {econ_meta['hac_maxlags']})."),
+        ("Factor & Active Attribution", f"Daily excess-return OLS (R_p - RF) and active OLS vs. Equal-Weight (R_p - R_EW, canceling first-order survivorship bias) against Mkt-RF, SMB, HML, RMW, CMA, Mom with Newey-West HAC SEs (Bartlett kernel, maxlags = {econ_meta['hac_maxlags']})."),
+        ("Ledoit-Wolf (2008) Sharpe Test", "Analytical delta-method HAC test (Ledoit & Wolf 2008, Sec. 3.1; Bartlett kernel, maxlags=8, deterministic without bootstrap) testing full-sample 10 bps excess-return Sharpe differences vs. EW and vs. SPY (N=2,737)."),
+        ("Covariance-Stress & Sectors", "Standalone 4-regime GMV comparison (T=252 vs T=63; Long-Only 10% Cap vs. Unconstrained closed-form L/S) empirically verifying Jagannathan & Ma (2003) and Ledoit & Wolf (2004), plus 131-month GICS sector aggregation."),
         ("Crash Regimes", "Fixed ex-ante close-to-close windows: COVID-19 (2020-02-19..2020-03-23), 2022 Rate-Hike Bear (2022-01-03..2022-10-12), Aug 2024 Yen-Carry Unwind (2024-07-16..2024-08-05)."),
     ]
     for i, (k, v) in enumerate(meth_rows):
@@ -1099,7 +1454,6 @@ def build_excel_workbook(data: dict) -> Path:
         ws7.write(r, 0, k, F["txt_b"])
         ws7.merge_range(r, 1, r, 6, v, F["txt_w"])
 
-    # Phase 1 QA Gate table
     qa_r = 4 + len(meth_rows) + 1
     ws7.merge_range(qa_r, 0, qa_r, 6, "2. Phase 1 Zero-Silent-Drop QA Gate Results", F["sec"])
     ws7.set_row(qa_r + 1, 22)
@@ -1116,7 +1470,6 @@ def build_excel_workbook(data: dict) -> Path:
         ws7.write(r, 2, row["severity"], F["ctr"])
         ws7.merge_range(r, 3, r, 6, row["detail"], F["txt_w"])
 
-    # 6 Verified Extreme Moves
     ex_r = qa_r + 2 + len(qa_df) + 2
     ws7.merge_range(ex_r, 0, ex_r, 6, "3. Verified Extreme Single-Day Moves (|r| > 25%, Retained in Data)", F["sec"])
     ws7.set_row(ex_r + 1, 22)
@@ -1134,7 +1487,6 @@ def build_excel_workbook(data: dict) -> Path:
         ws7.write_number(r, 5, float(row["close"]), F["dec2"])
         ws7.write_number(r, 6, float(row["return"]), F["pct2_s"])
 
-    # SHA-256 Data Snapshot Manifest
     m_r = ex_r + 2 + len(ext_df) + 2
     ws7.merge_range(m_r, 0, m_r, 6, "4. Phase 1 Data Snapshot SHA-256 Fingerprints", F["sec"])
     ws7.set_row(m_r + 1, 22)
@@ -1162,11 +1514,12 @@ def main() -> int:
     _setup_mpl()
     data = load_all_data()
 
-    log.info("Generating 4 publication charts in %s ...", C.CHARTS_DIR.relative_to(C.ROOT))
+    log.info("Generating 5 publication charts in %s ...", C.CHARTS_DIR.relative_to(C.ROOT))
     plot_wealth_and_drawdown(data)
     plot_gmv_sample_vs_lw(data)
     plot_factor_attribution(data)
     plot_cost_sharpe_decay(data)
+    plot_covariance_stress_and_sectors(data)
 
     build_excel_workbook(data)
     return 0

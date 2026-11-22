@@ -2,20 +2,20 @@
 
 A **100% deterministic, zero-ML/LLM, zero-lookahead** US Institutional Portfolio Construction & Factor Risk-Attribution Engine spanning **2015-01-01 to 2026-11-20** (2015 burn-in; **2016-01-05 to 2026-11-20** out-of-sample across 2,737 NYSE trading sessions and 131 monthly T+1 rebalances).
 
-All 3 phases are implemented, executed, and audited via `pytest` (`tests/test_portfolio_audit.py`). See [SPEC.md](SPEC.md) for the locked design specification and [outputs/portfolio_lab_report.xlsx](outputs/portfolio_lab_report.xlsx) for the 7-tab institutional Excel report.
+All 3 phases plus the **v1.1 econometric & diagnostic suite** (Active EW attribution, analytical Ledoit-Wolf 2008 HAC Sharpe tests, 4-regime covariance-stress proof, and 131-month GICS sector architecture) are implemented, verified bit-identically deterministic, and audited via `pytest` (`tests/test_portfolio_audit.py`). See [SPEC.md](SPEC.md) for the locked specification and [outputs/portfolio_lab_report.xlsx](outputs/portfolio_lab_report.xlsx) for the formatted 7-tab Excel workbook.
 
 > [!WARNING]
 > **Explicit Methodological Caveats**
-> 1. **Ex-Post Survivorship Bias ([SPEC §2.1](SPEC.md#21-survivorship-bias--explicit-disclosure)):** The 50-stock universe consists of *today's* liquid US large-cap leaders backtested over 2015–2026 (including ex-post mega-winners such as NVDA, AVGO, and LLY). Absolute CAGRs and Fama-French alphas are **biased upward** relative to a point-in-time index and **must not be interpreted as investable skill**. The valid object of study is the *relative* risk, turnover, factor footprint, and crash-resilience comparison across construction rules on the same fixed universe.
+> 1. **Ex-Post Survivorship Bias ([SPEC §2.1](SPEC.md#21-survivorship-bias--explicit-disclosure)):** The 50-stock universe consists of *today's* liquid US large-cap leaders backtested over 2015–2026 (including ex-post mega-winners such as NVDA, AVGO, and LLY). Absolute CAGRs and standalone Fama-French alphas are **biased upward** relative to a point-in-time index and **must not be interpreted as investable skill**. To cancel first-order survivorship bias, Section 3 reports **Active Factor Attribution (`R_strategy − R_EW`)** and **Ledoit-Wolf (2008) HAC Sharpe-difference tests** against Equal-Weight (1/N).
 > 2. **Ken French RF Publication Lag ([SPEC §3.2](SPEC.md#32-kenneth-french-factors-official-dartmouth-data-library)):** Official Dartmouth daily 5-Factor and Momentum files end **2026-09-30** (37 NYSE sessions / 51 calendar days before the 2026-11-20 price cutoff).
->    - All Ken French 6-factor OLS regressions run strictly on the **exact overlap window** (`2016-01-05` to `2026-09-30`, $N = 2{,}700$ daily observations, **0 held-RF proxy days**).
->    - For the final 37 trading days (`2026-10-01` to `2026-11-20`), the cash sleeve of Vol-Targeted ERC and daily Sharpe excess returns carry forward the last published Ken French daily RF (`0.0100%`/day on 2026-09-30, zero look-ahead) and explicitly flag every such day (`rf_is_proxy=1`).
+>    - All Ken French 6-factor OLS regressions (standalone and active vs. EW) run strictly on the **exact overlap window** (`2016-01-05` to `2026-09-30`, $N = 2{,}700$ daily observations, **0 held-RF proxy days**).
+>    - For the final 37 trading days (`2026-10-01` to `2026-11-20`), the Vol-Targeted ERC cash sleeve and full-sample daily Sharpe ratios carry forward the last published Ken French daily RF (`0.0100%`/day on 2026-09-30, zero look-ahead) and explicitly flag every such day (`rf_is_proxy=1`).
 
 ---
 
 ## Key Out-of-Sample Results (2016-01-05 to 2026-11-20)
 
-### 1. Performance, Risk & Turnover Summary (10 bps Institutional Base Case vs. 0 bps Gross)
+### 1. Core Performance, Risk & Turnover Summary (10 bps Base Case vs. 0 bps Gross)
 
 | Strategy | CAGR (0 bps) | CAGR (10 bps) | Ann. Vol | Sharpe (0 / 10 bps) | Sortino (10 bps) | Max DD (10 bps) | Calmar (10 bps) | Ann. Turnover (One-Way) | Cost Drag @ 10 bps | Avg. Eff. N | Avg. Cash |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -27,28 +27,57 @@ All 3 phases are implemented, executed, and audited via `pytest` (`tests/test_po
 | **Vol-Targeted ERC (10%, Unlev.)** | 12.71% | 12.57% | 11.32% | 0.91 / 0.90 | 1.25 | −24.25% | 0.52 | 57.81% | 13.7 bps/yr | 29.9 | 16.09% |
 | **SPY Benchmark (Buy & Hold)** | 13.82% | 13.82% | 17.76% | 0.69 / 0.69 | 0.96 | −33.72% | 0.41 | 0.00% | 0.0 bps/yr | — | 0.00% |
 
-*Turnover is `12 × mean(monthly drift-adjusted one-way turnover)` across the 130 ongoing monthly rebalances; the initial 2016-01-04 funding cost is deducted from starting NAV and included in total CAGR drag. ERC achieves exact risk-contribution parity across all 131 rebalances (`max relative RC error = 9.82e-13`).*
+*Turnover is `12 × mean(monthly drift-adjusted one-way turnover)` across the 130 ongoing monthly rebalances; initial 2016-01-04 funding cost is included in NAV and total CAGR drag. ERC achieves exact risk-contribution parity across all 131 rebalances (`max relative RC error = 9.82e-13`).*
 
 ![Out-of-Sample Cumulative Wealth and Drawdowns vs. SPY](outputs/charts/01_cumulative_wealth_drawdown.png)
 
 ---
 
-### 2. Sample Covariance vs. Hand-Rolled Ledoit-Wolf (2004) Shrinkage GMV
+### 2. Covariance-Stress Proof (Jagannathan–Ma 2003 / Ledoit–Wolf 2004) & GICS Sector Architecture
 
-The hand-rolled NumPy Ledoit-Wolf estimator matches `sklearn.covariance.LedoitWolf` to `< 1e-10` on both covariance matrices and optimal shrinkage intensities $\delta_t$. Across 131 monthly estimation windows ($p=50$, $n=252$):
-* **Shrinkage intensity $\delta_t$:** mean **0.0733** (range `0.0264` to `0.1372`).
-* **Covariance conditioning:** mean condition number drops **2.85×**, from **447.3** (Sample) to **175.9** (Ledoit-Wolf).
-* **Portfolio impact:** With the 10% single-stock cap binding on both optimizers, Ledoit-Wolf matches OOS volatility (**13.43%** vs. **13.44%**), raises diversification (**Effective N 14.8** vs. **13.7**), and cuts annualized drift-adjusted turnover by **8.4 percentage points** (**141.94%** vs. **150.34%**, saving 4.8 bps/yr at 25 bps costs).
+In our baseline (`T = 252`, long-only 10% cap), Sample GMV and hand-rolled Ledoit-Wolf (2004) GMV exhibit nearly identical out-of-sample volatility (`13.44%` vs. `13.43%`) even though Ledoit-Wolf cuts the mean covariance condition number **2.85×** (`447.3 → 175.9`) and trims turnover by **8.4 pp** (`150.3% → 141.9%`). That near-parity is the classic **Jagannathan & Ma (2003)** effect: non-negativity and upper weight caps *implicitly shrink* extreme covariance eigenvalues, masking sample estimation error in well-populated (`N/T = 50/252 ≈ 0.20`) windows.
+
+To isolate the true statistical power of **Ledoit & Wolf (2004)** shrinkage, `src/03b_diagnostics.py` stress-tests Sample vs. Ledoit-Wolf GMV across four walk-forward regimes on the exact same 2016–2026 monthly T+1 schedule (gross 0 bps):
+
+| Regime | Estimator | N/T | OOS Ann. Vol | Gross Sharpe | Ann. Turnover (One-Way) | Mean Gross Leverage | Mean LW δ | Mean Cond. κ |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **(a) Baseline: T=252, Long-Only (10% Cap)** | Sample | 0.20 | 13.44% | 0.84 | 150.3% | 1.00× | — | 447.3 |
+| **(a) Baseline: T=252, Long-Only (10% Cap)** | **Ledoit-Wolf** | 0.20 | **13.43%** | **0.84** | **141.9%** | 1.00× | 0.0733 | **175.9** |
+| **(b) High-Noise: T=63, Long-Only (10% Cap)** | Sample | 0.79 | 13.47% | 0.83 | 419.4% | 1.00× | — | 7,116.1 |
+| **(b) High-Noise: T=63, Long-Only (10% Cap)** | **Ledoit-Wolf** | 0.79 | **13.41%** | **0.87** | **349.5%** | 1.00× | 0.2265 | **97.4** |
+| **(c) Unconstrained L/S: T=252, No Bounds** | Sample | 0.20 | 14.36% | 0.59 | 630.5% | 2.88× | — | 447.3 |
+| **(c) Unconstrained L/S: T=252, No Bounds** | **Ledoit-Wolf** | 0.20 | **13.67%** | **0.67** | **421.1%** | **2.29×** | 0.0733 | **175.9** |
+| **(d) High-Noise L/S: T=63, No Bounds** | Sample | 0.79 | 24.94% | 0.31 | 5,477.8% | 7.75× | — | 7,116.1 |
+| **(d) High-Noise L/S: T=63, No Bounds** | **Ledoit-Wolf** | 0.79 | **13.32%** | **0.73** | **890.4%** | **2.11×** | 0.2265 | **97.4** |
+
+*Economic takeaway:* Once Jagannathan-Ma long-only bounds are removed and the dimensionality ratio climbs to $N/T = 50/63 \approx 0.79$ (Regime d), Sample GMV's ill-conditioned covariance ($\kappa = 7{,}116$) explodes into **24.94% OOS volatility**, **7.75× gross leverage**, **5,478% annual turnover**, and a collapsed **0.31 Sharpe**. Hand-rolled Ledoit-Wolf shrinkage automatically adapts ($\bar{\delta} = 0.2265$, slashing $\kappa$ by **73×** to `97.4`), achieving the **lowest OOS volatility of any regime (`13.32%`)**, cutting turnover **6.2×** (`890.4%`), and more than doubling Sharpe (`0.73`).
+
+**131-Month Average GICS Sector & Cash Allocation (Min–Max Ranges for GMV-LW, ERC & VT-ERC):**
+
+| GICS Sector / Sleeve | # Stocks | EW | IVP | GMV-Sample | GMV-LW (Min–Max) | ERC (Min–Max) | Vol-Tgt ERC (Min–Max) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Information Technology | 8 | 16.0% | 13.3% | 6.5% | 6.6% (0.0%–21.5%) | 13.0% (10.5%–16.7%) | 10.9% (2.3%–16.7%) |
+| Financials | 7 | 14.0% | 12.6% | 3.7% | 3.8% (0.0%–15.5%) | 10.1% (8.6%–12.2%) | 8.5% (1.7%–12.0%) |
+| Health Care | 7 | 14.0% | 14.6% | 18.8% | 18.8% (1.8%–40.0%) | 15.8% (11.5%–21.0%) | 13.2% (2.8%–20.8%) |
+| Consumer Discretionary | 5 | 10.0% | 9.8% | 9.5% | 9.5% (0.0%–16.5%) | 9.3% (7.2%–10.9%) | 7.8% (1.7%–10.9%) |
+| Consumer Staples | 5 | 10.0% | 13.2% | 22.9% | 22.6% (5.8%–37.9%) | 13.5% (11.8%–15.4%) | 11.4% (2.2%–15.4%) |
+| Industrials | 6 | 12.0% | 11.9% | 9.0% | 9.1% (0.0%–22.9%) | 11.1% (9.2%–13.3%) | 9.3% (2.0%–12.7%) |
+| Communication Services | 4 | 8.0% | 7.6% | 10.0% | 10.1% (4.6%–16.1%) | 8.0% (6.5%–9.5%) | 6.7% (1.6%–9.3%) |
+| Energy | 3 | 6.0% | 5.4% | 5.1% | 5.0% (0.0%–13.7%) | 5.7% (3.6%–11.9%) | 4.9% (0.8%–11.9%) |
+| Utilities | 3 | 6.0% | 7.5% | 13.4% | 13.3% (0.0%–30.0%) | 9.8% (5.5%–16.5%) | 8.3% (1.0%–15.8%) |
+| Materials | 2 | 4.0% | 4.0% | 1.1% | 1.2% (0.0%–7.7%) | 3.5% (2.9%–4.3%) | 2.9% (0.6%–4.3%) |
+| **Cash (Ken French RF)** | 0 | 0.0% | 0.0% | 0.0% | 0.0% (0.0%–0.0%) | 0.0% (0.0%–0.0%) | **16.1% (0.0%–83.1%)** |
+
+![Covariance Stress Regimes and GICS Sector Allocation](outputs/charts/covariance_stress_and_sectors.png)
 
 ![Sample Covariance vs. Ledoit-Wolf GMV Diagnostics](outputs/charts/02_gmv_sample_vs_lw.png)
 
 ---
 
-### 3. Ken French 5-Factor + Momentum Attribution (Newey-West HAC)
+### 3. Ken French 6-Factor Attribution, Active Attribution vs. EW & Ledoit-Wolf (2008) Sharpe Tests
 
-Daily excess-return OLS (`r_p - RF`) strictly on the exact stock/factor overlap (**2016-01-05 to 2026-09-30**, $N = 2{,}700$, Bartlett kernel `maxlags = 8`, **10 bps base case**, SPY cost-free):
-
-| Strategy | Ann. Alpha (t-stat, p-val) | Mkt-RF β (t) | SMB β (t) | HML β (t) | RMW β (t) | CMA β (t) | Mom β (t) | R² |
+#### (a) Standalone Excess-Return 6-Factor OLS (10 bps Base Case; Exact Overlap `2016-01-05..2026-09-30`, N = 2,700, NW `maxlags = 8`)
+| Strategy | Ann. Alpha (t, p) | Mkt-RF β (t) | SMB β (t) | HML β (t) | RMW β (t) | CMA β (t) | Mom β (t) | R² |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **Equal-Weight (1/N)** | +3.40% (+3.16, 0.0016) | +0.907 (+58.2) | −0.088 (−6.7) | +0.118 (+9.1) | +0.132 (+8.4) | +0.124 (+4.7) | −0.048 (−6.4) | 0.9463 |
 | **Inverse-Volatility (IVP)** | +2.36% (+1.81, 0.0704) | +0.855 (+39.9) | −0.101 (−6.2) | +0.106 (+6.4) | +0.170 (+9.2) | +0.175 (+5.1) | −0.039 (−4.1) | 0.9168 |
@@ -56,9 +85,32 @@ Daily excess-return OLS (`r_p - RF`) strictly on the exact stock/factor overlap 
 | **GMV — Ledoit-Wolf** | +1.51% (+0.66, 0.5079) | +0.658 (+17.8) | −0.208 (−9.0) | +0.011 (+0.4) | +0.204 (+7.2) | +0.335 (+7.0) | +0.010 (+0.6) | 0.6965 |
 | **Equal Risk Contribution** | +2.86% (+2.07, 0.0388) | +0.829 (+34.8) | −0.115 (−7.0) | +0.088 (+5.2) | +0.170 (+8.7) | +0.197 (+5.7) | −0.036 (−3.7) | 0.9018 |
 | **Vol-Targeted ERC (10%)** | +2.08% (+1.42, 0.1569) | +0.588 (+31.3) | −0.076 (−4.7) | +0.039 (+2.2) | +0.100 (+4.4) | +0.194 (+6.5) | +0.006 (+0.5) | 0.8132 |
-| **SPY Benchmark** | −0.17% (−0.57, 0.5717) | +0.985 (+161.4) | −0.106 (−26.5) | +0.015 (+2.7) | +0.044 (+8.0) | +0.038 (+4.3) | −0.009 (−2.4) | 0.9947 |
+| **SPY Benchmark (0 bps)** | −0.17% (−0.57, 0.5717) | +0.985 (+161.4) | −0.106 (−26.5) | +0.015 (+2.7) | +0.044 (+8.0) | +0.038 (+4.3) | −0.009 (−2.4) | 0.9947 |
 
-*Interpretation:* Moving from EW → IVP → ERC → GMV cuts market beta monotonically (`0.907 → 0.654`) while loading strongly on defensive **Quality (`RMW` up to +0.207)** and **Conservative Investment (`CMA` up to +0.335)** factors. Positive strategy alphas reflect survivorship bias of the 50-stock list; SPY itself registers a textbook −0.17% alpha (t = −0.57), Mkt-RF β = +0.985, and R² = 0.9947.
+#### (b) Active Factor Attribution vs. Equal-Weight (`R_strategy − R_EW`, 10 bps, N = 2,700, NW `maxlags = 8`)
+Regressing active returns over Equal-Weight cancels first-order universe survivorship bias identically by OLS linearity ($\hat{\alpha}_{\text{active}} = \hat{\alpha}_p - \hat{\alpha}_{\text{EW}}$, $\hat{\beta}_{\text{active}} = \hat{\beta}_p - \hat{\beta}_{\text{EW}}$) while sharpening HAC inference on the spread residual:
+
+| Strategy (vs. EW) | Ann. Active Ret | Active Alpha (t, p) | ΔMkt-RF (t) | ΔSMB (t) | ΔHML (t) | ΔRMW (t) | ΔCMA (t) | ΔMom (t) | Active R² |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Inverse-Volatility (IVP)** | −1.63% | −1.04% (−2.26, 0.0241) | −0.052 (−8.3) | −0.013 (−2.9) | −0.012 (−2.1) | +0.038 (+7.7) | +0.051 (+5.1) | +0.010 (+3.1) | 0.4698 |
+| **GMV — Sample Cov** | −4.71% | −1.78% (−0.94, 0.3491) | −0.253 (−10.8) | −0.122 (−7.5) | −0.105 (−5.8) | +0.075 (+3.8) | +0.207 (+7.0) | +0.058 (+4.6) | 0.5211 |
+| **GMV — Ledoit-Wolf** | −4.77% | −1.89% (−1.01, 0.3140) | −0.250 (−10.9) | −0.121 (−7.6) | −0.107 (−6.0) | +0.072 (+3.7) | +0.212 (+7.2) | +0.059 (+4.8) | 0.5266 |
+| **Equal Risk Contribution** | −1.45% | −0.53% (−0.84, 0.4031) | −0.078 (−8.7) | −0.028 (−4.8) | −0.030 (−4.6) | +0.038 (+5.7) | +0.073 (+6.4) | +0.012 (+3.1) | 0.4917 |
+| **Vol-Targeted ERC (10%)** | −5.55% | −1.32% (−1.29, 0.1987) | −0.319 (−16.5) | +0.012 (+1.1) | −0.078 (−7.3) | −0.032 (−2.2) | +0.070 (+3.8) | +0.054 (+7.6) | 0.7420 |
+| **SPY Benchmark (0 bps)** | −2.49% | −3.56% (−3.39, 0.0007) | +0.078 (+3.8) | −0.018 (−1.3) | −0.102 (−6.7) | −0.088 (−4.7) | −0.086 (−3.0) | +0.039 (+4.4) | 0.3978 |
+
+#### (c) Analytical Ledoit-Wolf (2008) HAC Sharpe-Ratio Difference Tests (Full Sample 10 bps, N = 2,737, Bartlett `maxlags = 8`)
+| Strategy | Sharpe (10 bps) | ΔSR vs. EW | HAC SE (vs. EW) | z-stat (vs. EW) | p-val (vs. EW) | ΔSR vs. SPY | HAC SE (vs. SPY) | z-stat (vs. SPY) | p-val (vs. SPY) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Equal-Weight (1/N)** | 0.943 | — | — | — | — | +0.254 | 0.090 | +2.81 | 0.0050 |
+| **Inverse-Volatility (IVP)** | 0.906 | −0.037 | 0.033 | −1.14 | 0.2550 | +0.216 | 0.109 | +1.98 | 0.0479 |
+| **GMV — Sample Cov** | 0.819 | −0.125 | 0.158 | −0.79 | 0.4298 | +0.129 | 0.192 | +0.67 | 0.5002 |
+| **GMV — Ledoit-Wolf** | 0.815 | −0.128 | 0.156 | −0.82 | 0.4106 | +0.126 | 0.190 | +0.66 | 0.5078 |
+| **Equal Risk Contribution** | 0.935 | −0.008 | 0.046 | −0.17 | 0.8614 | +0.246 | 0.115 | +2.13 | 0.0331 |
+| **Vol-Targeted ERC (10%)** | 0.902 | −0.041 | 0.098 | −0.42 | 0.6729 | +0.212 | 0.144 | +1.47 | 0.1412 |
+| **SPY Benchmark (0 bps)** | 0.689 | −0.254 | 0.090 | −2.81 | 0.0050 | — | — | — | — |
+
+*Economic takeaway (**DeMiguel, Garlappi & Uppal 2009**; **Ledoit & Wolf 2008**):* Once universe survivorship bias is removed via active attribution against 1/N, **no risk-based optimizer produces statistically positive active alpha** (`−0.53%` to `−1.89%`) or beats 1/N's Sharpe ratio (`all p ≥ 0.255`). Instead, the genuine institutional value of ERC, GMV, and Vol-Targeted ERC lies in **risk engineering**: slashing market beta (`0.907 → 0.588`), loading cleanly onto defensive Quality (`RMW`) and Conservative Investment (`CMA`) factors via Staples/Health Care/Utilities tilts, and cutting crash drawdowns (`−33.72% → −24.25%`) without surrendering statistically distinguishable risk-adjusted efficiency relative to 1/N (`ERC vs. EW: ΔSR = −0.008, p = 0.861`).
 
 ![Ken French 6-Factor Loadings and Annualized Newey-West Alpha](outputs/charts/03_factor_attribution.png)
 
@@ -80,8 +132,6 @@ Daily excess-return OLS (`r_p - RF`) strictly on the exact stock/factor overlap 
 | **Vol-Targeted ERC (10%)** | −24.21% / −24.21% / 260d *(21.9% cash)* | −9.97% / −10.79% / 133d *(35.9% cash)* | −3.60% / −3.99% / 8d *(0.0% cash)* |
 | **SPY Benchmark** | −33.72% / −33.72% / 97d | −24.50% / −24.50% / 294d | −8.41% / −8.41% / 32d |
 
-*Note on Vol-Targeted ERC dynamics:* Cash de-risking cushioned COVID-19 by +9.50% vs. SPY and 2022 by +14.52% vs. SPY (max DD −10.79%), while illustrating the classic vol-targeting trade-off: slower post-COVID V-bottom recovery (260d) as elevated trailing 63d vol kept cash high during the sharp rebound, and 0.0% cash entering Aug 2024 following a sub-10% low-vol summer.
-
 ---
 
 ## Quick Start & End-to-End Reproduction
@@ -97,44 +147,51 @@ python src/01_ingest_data.py
 # Phase 2A — Monthly T+1 walk-forward portfolio construction & transaction-cost sweep
 python src/02_run_backtests.py
 
-# Phase 2B — Ken French 6-factor Newey-West HAC attribution & crash-regime stress audits
+# Phase 2B — Ken French 6-factor OLS, Active EW attribution, Ledoit-Wolf (2008) Sharpe tests & crash audits
 python src/03_factor_attribution.py
 
-# Phase 3 — Publication charts (outputs/charts/) & 7-tab Excel workbook (outputs/portfolio_lab_report.xlsx)
+# Phase 2C — 4-regime Covariance-Stress diagnostic & 131-month GICS sector breakdown
+python src/03b_diagnostics.py
+
+# Phase 3 — 5 publication charts (outputs/charts/) & 7-tab Excel workbook (outputs/portfolio_lab_report.xlsx)
 python src/04_export_report.py
 
-# Audit Suite — Verify Ledoit-Wolf, zero-lookahead, constraints, ERC parity, turnover math, OLS, Excel & charts
+# Audit Suite — Verify Ledoit-Wolf, zero-lookahead, constraints, ERC parity, OLS linearity, LW 2008, Excel & charts
 pytest -v
 ```
 
 ### Reproducibility Note
-`yfinance` back-adjusts historical close prices whenever new dividends or splits occur. Downstream scripts therefore consume only the QA-gated snapshot stored in `data/processed/`, whose SHA-256 digests are locked and tracked in [outputs/phase1/data_manifest.json](outputs/phase1/data_manifest.json). Single-threaded BLAS (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, etc.) is pinned prior to NumPy import for bit-identical execution.
+`yfinance` back-adjusts historical close prices whenever new dividends or splits occur. Downstream scripts consume only the QA-gated snapshot in `data/processed/`, whose SHA-256 digests are locked and tracked in [outputs/phase1/data_manifest.json](outputs/phase1/data_manifest.json). Single-threaded BLAS (`OMP_NUM_THREADS=1`, etc.) is pinned prior to NumPy import, and all statistical tests (including the analytical Ledoit-Wolf 2008 delta-method HAC test) use zero randomness/bootstrap for bit-identical execution.
 
 ---
 
 ## Repository Layout
 
 ```
-SPEC.md                              Locked 3-phase specification (single source of truth)
+SPEC.md                              Locked 3-phase specification (v1.1)
 requirements.txt                     Pinned Python 3.12 dependencies
 src/
-  common.py                          Shared config: 50-stock universe, dates, NYSE calendar, I/O helpers
+  common.py                          Shared config: 50-stock universe, 10 GICS sectors, NYSE calendar, I/O helpers
   01_ingest_data.py                  Phase 1: yfinance + Dartmouth Ken French ingestion & QA gate
-  02_run_backtests.py                Phase 2A: 6 optimizers, drift-adjusted turnover, 0/5/10/25 bps sweep
-  03_factor_attribution.py           Phase 2B: Ken French 6-factor Newey-West HAC OLS & crash-regime audit
-  04_export_report.py                Phase 3: 4 matplotlib charts & 7-tab Excel workbook export
+  02_run_backtests.py                Phase 2A: 6 core optimizers, drift-adjusted turnover, 0/5/10/25 bps sweep
+  03_factor_attribution.py           Phase 2B: Ken French 6F OLS, Active EW attribution, LW (2008) Sharpe tests & crashes
+  03b_diagnostics.py                 Phase 2C: 4-regime Covariance-Stress proof & 131-month GICS sector breakdown
+  04_export_report.py                Phase 3: 5 matplotlib charts & 7-tab Excel workbook export
 tests/
-  test_portfolio_audit.py            Pytest audit suite (Ledoit-Wolf, look-ahead, constraints, OLS, Excel)
+  test_portfolio_audit.py            Pytest audit suite (15 tests, 0 warnings)
 data/                                (git-ignored) Raw & QA-gated price/return/factor snapshots
 outputs/                             (tracked)
   phase1/                            QA summary, ticker coverage, 6 verified >25% moves, SHA-256 manifest
   phase2/                            Daily returns/NAVs (0/5/10/25 bps), weights, turnover, LW diagnostics
-  phase3/                            Newey-West OLS tables, Euler variance decomposition, crash audits
-  charts/                            4 publication PNG charts (embedded above & inside Excel)
+  phase3/                            Newey-West OLS, active EW OLS, LW 2008 Sharpe tests, stress regimes, GICS sectors, crashes
+  charts/                            5 publication PNG charts (embedded above & inside Excel)
   portfolio_lab_report.xlsx          Formatted 7-tab Excel workbook with live formulas & embedded charts
 ```
 
-## Data Sources & License
-* Market Prices: Yahoo Finance via [`yfinance`](https://github.com/ranaroussi/yfinance) (`auto_adjust=True`, research use).
-* Factor Returns: Kenneth R. French Data Library, Tuck School of Business, Dartmouth (`F-F_Research_Data_5_Factors_2x3_daily` & `F-F_Momentum_Factor_daily`).
+## References, Data Sources & License
+* Jagannathan, R., & Ma, T. (2003). Risk reduction in large portfolios: Why imposing the wrong constraints helps. *Journal of Finance*, 58(4), 1651–1683.
+* Ledoit, O., & Wolf, M. (2004). A well-conditioned estimator for large-dimensional covariance matrices. *Journal of Multivariate Analysis*, 88(2), 365–411.
+* Ledoit, O., & Wolf, M. (2008). Robust performance hypothesis testing with the Sharpe ratio. *Journal of Empirical Finance*, 15(5), 850–859.
+* DeMiguel, V., Garlappi, L., & Uppal, R. (2009). Optimal versus naive diversification: How inefficient is the 1/N portfolio strategy? *Review of Financial Studies*, 22(5), 1915–1953.
+* Market Prices: Yahoo Finance via [`yfinance`](https://github.com/ranaroussi/yfinance) (`auto_adjust=True`). Factor Returns: Kenneth R. French Data Library, Tuck School of Business, Dartmouth.
 * License: MIT — see [LICENSE](LICENSE).

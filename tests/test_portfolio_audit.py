@@ -1,4 +1,4 @@
-"""Comprehensive Pytest Audit Suite for systematic-portfolio-lab (Phases 1–3).
+"""Comprehensive Pytest Audit Suite for systematic-portfolio-lab (Phases 1–3, v1.1).
 
 Verifies:
   1. Hand-rolled NumPy Ledoit-Wolf (2004) matches sklearn.covariance.LedoitWolf within 1e-10.
@@ -9,18 +9,20 @@ Verifies:
   4. Exact ERC risk-contribution parity (max |RC_i - 1/N| < 1e-10) across all 131 months.
   5. Drift-adjusted turnover & proportional cost math (analytical 2-asset proof +
      full-backtest monotonicity + 37 held-RF proxy day audit).
-  6. Ken French 6-factor Newey-West HAC OLS sanity (synthetic DGP recovery + SPY sanity +
-     exact 2016-01-05..2026-09-30 overlap + Euler variance decomposition identity).
-  7. Crash-regime audit invariants and bit-identical determinism.
-  8. Multi-tab Excel workbook contract (7 exact tabs, live formulas with finite cached
-     values, zero Excel errors, embedded images) and 4 PNG chart contracts.
-  9. Phase 1 data snapshot SHA-256 integrity.
+  6. Ken French 6-factor Newey-West HAC OLS sanity + Active Attribution OLS linearity
+     (active alpha/betas == strategy minus EW within 1e-10).
+  7. Analytical Ledoit-Wolf (2008) HAC Sharpe-difference test sanity (identical series ->
+     Delta-SR = 0, p = 1.0; dominant synthetic stream -> p < 0.01; symmetry).
+  8. Unconstrained closed-form GMV exact first-order optimality (Sigma @ w proportional
+     to ones within 1e-10, budget = 1.0) & 4-regime covariance-stress consistency.
+  9. GICS sector weights + Cash sum to 1.0 across all 131 months x 6 strategies.
+ 10. Crash-regime audit invariants, bit-identical determinism, Excel workbook (7 tabs,
+     live formulas, zero errors), 5 PNG chart contracts, and Phase 1 SHA-256 integrity.
 """
 from __future__ import annotations
 
 import importlib.util
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -47,6 +49,7 @@ def _load_module(name: str, filename: str):
 
 BT = _load_module("run_backtests", "02_run_backtests.py")
 EC = _load_module("factor_attribution", "03_factor_attribution.py")
+DG = _load_module("diagnostics", "03b_diagnostics.py")
 EX = _load_module("export_report", "04_export_report.py")
 
 
@@ -370,7 +373,138 @@ def test_excel_and_chart_contracts() -> None:
 
 
 # ===========================================================================
-# 9. Phase 1 Snapshot Integrity
+# 10. Active Attribution OLS Linearity (Strategy - EW <= 1e-10)
+# ===========================================================================
+def test_active_ols_linearity_vs_ew() -> None:
+    attr = pd.read_csv(C.PHASE3_OUT / "factor_attribution_all_costs.csv")
+    active = pd.read_csv(C.PHASE3_OUT / "active_factor_attribution_vs_ew.csv")
+
+    a10 = attr[((attr["cost_bps"] == 10) & (attr["strategy"] != "SPY")) | (attr["strategy"] == "SPY")].set_index("strategy")
+    ew_row = a10.loc["EW"]
+
+    assert set(active["strategy"]) == {k for k in C.ALL_SERIES_KEYS if k != "EW"}
+    assert set(active["n_obs"]) == {2700}
+    assert set(active["hac_maxlags"]) == {8}
+
+    for _, row in active.iterrows():
+        sk = row["strategy"]
+        s_row = a10.loc[sk]
+        assert abs(row["alpha_daily"] - (s_row["alpha_daily"] - ew_row["alpha_daily"])) < 1e-10
+        assert abs(row["alpha_ann"] - (s_row["alpha_ann"] - ew_row["alpha_ann"])) < 1e-10
+        for f in C.FACTOR_REGRESSORS:
+            assert abs(row[f"beta_{f}"] - (s_row[f"beta_{f}"] - ew_row[f"beta_{f}"])) < 1e-10
+
+
+# ===========================================================================
+# 11. Analytical Ledoit-Wolf (2008) HAC Sharpe-Ratio Difference Test Sanity
+# ===========================================================================
+def test_ledoit_wolf_2008_sharpe_test_sanity() -> None:
+    rng = np.random.default_rng(7)
+    n = 2500
+    base = rng.normal(0.0003, 0.01, size=n)
+
+    # (a) Identical series => Delta-SR = 0, HAC SE = 0, z = 0, p = 1.0
+    same = EC.ledoit_wolf_sharpe_test(base, base.copy(), maxlags=8)
+    assert same["delta_sharpe"] == 0.0
+    assert same["hac_se"] == 0.0
+    assert same["z_stat"] == 0.0
+    assert same["p_value"] == 1.0
+
+    # (b) Synthetic dominant return stream (shared market factor + clear positive alpha)
+    dom = base + 0.0005 + rng.normal(0.0, 0.002, size=n)
+    res_dom = EC.ledoit_wolf_sharpe_test(dom, base, maxlags=8)
+    assert res_dom["delta_sharpe"] > 0.0
+    assert res_dom["hac_se"] > 0.0
+    assert res_dom["z_stat"] > 3.0
+    assert res_dom["p_value"] < 0.01
+
+    # (c) Exact antisymmetry under argument swap
+    res_rev = EC.ledoit_wolf_sharpe_test(base, dom, maxlags=8)
+    assert abs(res_dom["delta_sharpe"] + res_rev["delta_sharpe"]) < 1e-14
+    assert abs(res_dom["hac_se"] - res_rev["hac_se"]) < 1e-14
+    assert abs(res_dom["z_stat"] + res_rev["z_stat"]) < 1e-14
+    assert abs(res_dom["p_value"] - res_rev["p_value"]) < 1e-14
+
+    # (d) Real output consistency against performance_summary.csv (10 bps full sample)
+    st = pd.read_csv(C.PHASE3_OUT / "lw2008_sharpe_tests.csv")
+    perf = pd.read_csv(C.PHASE2_OUT / "performance_summary.csv")
+    p10 = perf[(perf["cost_bps"] == 10) | (perf["strategy"] == "SPY")].set_index("strategy")
+    assert set(st["n_obs"]) == {2737}
+    assert set(st["hac_maxlags"]) == {8}
+    assert len(st[st["comparison_group"] == "vs_EW"]) == 6
+    assert len(st[st["comparison_group"] == "vs_SPY"]) == 6
+    for _, r in st.iterrows():
+        assert abs(r["sr_1"] - p10.at[r["strategy"], "sharpe"]) < 1e-10
+        assert abs(r["sr_2"] - p10.at[r["benchmark"], "sharpe"]) < 1e-10
+        assert abs(r["delta_sharpe"] - (r["sr_1"] - r["sr_2"])) < 1e-12
+        assert 0.0 <= r["p_value"] <= 1.0
+
+
+# ===========================================================================
+# 12. Unconstrained GMV Exact FOC Optimality & 4-Regime Stress Consistency
+# ===========================================================================
+def test_unconstrained_gmv_foc_and_stress_regimes(returns_df: pd.DataFrame) -> None:
+    schedule = BT.build_rebalance_schedule(returns_df.index)
+    for T in (schedule[0][0], schedule[50][0], schedule[-1][0]):
+        for win_len in (252, 63):
+            X = returns_df.loc[:T, C.TICKERS].iloc[-win_len:].to_numpy(dtype=np.float64)
+            cov_s = BT.sample_covariance(X)
+            cov_lw, _, _ = BT.ledoit_wolf_shrinkage(X)
+            for cov in (cov_s, cov_lw):
+                w = DG.weights_gmv_unconstrained(cov)
+                # Budget sum(w) = 1
+                assert abs(float(np.sum(w)) - 1.0) < 1e-12
+                # Exact first-order optimality: Sigma @ w is proportional to 1 vector
+                g = cov @ w
+                lam = float(w @ g)
+                assert lam > 0.0
+                rel_err = float(np.max(np.abs(g - lam)) / lam)
+                assert rel_err < 1e-10
+
+    # Saved stress table checks: baseline Regime (a) must match Phase 2A 0 bps GMV exactly
+    stress = pd.read_csv(C.PHASE3_OUT / "covariance_stress_regimes.csv")
+    perf = pd.read_csv(C.PHASE2_OUT / "performance_summary.csv")
+    p0 = perf[perf["cost_bps"] == 0].set_index("strategy")
+    assert len(stress) == 8
+
+    r1 = stress[stress["regime_key"] == "R1_T252_LO10"].set_index("estimator")
+    for est, sk in [("Sample", "GMV_Sample"), ("Ledoit-Wolf", "GMV_LW")]:
+        assert abs(r1.at[est, "oos_ann_vol"] - p0.at[sk, "ann_vol"]) < 1e-12
+        assert abs(r1.at[est, "gross_sharpe"] - p0.at[sk, "sharpe"]) < 1e-12
+        assert abs(r1.at[est, "ann_turnover"] - p0.at[sk, "ann_turnover"]) < 1e-12
+        assert abs(r1.at[est, "mean_gross_leverage"] - 1.0) < 1e-12
+
+    # High-noise unconstrained regime (d): Ledoit-Wolf must dramatically outperform Sample
+    r4 = stress[stress["regime_key"] == "R4_T63_UNCON"].set_index("estimator")
+    assert r4.at["Ledoit-Wolf", "oos_ann_vol"] < r4.at["Sample", "oos_ann_vol"]
+    assert r4.at["Ledoit-Wolf", "ann_turnover"] < r4.at["Sample", "ann_turnover"]
+    assert r4.at["Ledoit-Wolf", "mean_gross_leverage"] < r4.at["Sample", "mean_gross_leverage"]
+    assert r4.at["Ledoit-Wolf", "mean_cond_num"] < r4.at["Sample", "mean_cond_num"]
+
+
+# ===========================================================================
+# 13. GICS Sector Weights + Cash Sum to 1.0 Across All 131 Months x 6 Strategies
+# ===========================================================================
+def test_gics_sector_weights_conservation() -> None:
+    sec_m = pd.read_csv(C.PHASE3_OUT / "gics_sector_weights_monthly.csv")
+    sec_p = pd.read_csv(C.PHASE3_OUT / "gics_sector_weights_pivot.csv")
+    sleeves = list(C.SECTORS.keys()) + ["Cash"]
+
+    assert len(sec_m) == 131 * len(C.STRATEGY_KEYS)
+    mat = sec_m[sleeves].to_numpy(dtype=np.float64)
+    assert np.min(mat) >= -1e-12
+    assert np.max(np.abs(mat.sum(axis=1) - 1.0)) < 1e-10
+
+    # Pivot mean weights must also sum to 1.0 for every core strategy
+    assert len(sec_p) == len(sleeves)
+    for sk in C.STRATEGY_KEYS:
+        assert abs(float(sec_p[f"{sk}_mean"].sum()) - 1.0) < 1e-10
+        assert np.all(sec_p[f"{sk}_min"] <= sec_p[f"{sk}_mean"] + 1e-12)
+        assert np.all(sec_p[f"{sk}_mean"] <= sec_p[f"{sk}_max"] + 1e-12)
+
+
+# ===========================================================================
+# 14. Phase 1 Snapshot Integrity
 # ===========================================================================
 def test_phase1_snapshot_integrity(returns_df: pd.DataFrame, factors_df: pd.DataFrame) -> None:
     prices = C.load_prices()
