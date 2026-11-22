@@ -1,0 +1,73 @@
+{
+  "gate_pass": true,
+  "checks": [
+    {
+      "check": "0. Request window",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "0 row(s) outside 2015-01-01..2026-11-20"
+    },
+    {
+      "check": "1. Ticker coverage",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "stocks 50/50, benchmark SPY 1/1"
+    },
+    {
+      "check": "2. NYSE trading-day calendar",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "expected 2990 XNYS sessions 2015-01-02..2026-11-20, got 2990; missing 0, extra 0"
+    },
+    {
+      "check": "3. Missing / invalid values",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "152,490 cells (51 x 2990): NaN=0, non-positive=0, inf=0"
+    },
+    {
+      "check": "4. Per-ticker date span",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "all 51 series span 2015-01-02..2026-11-20"
+    },
+    {
+      "check": "5. Stale prices (>5 identical closes)",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "max identical-close run across universe = 3; 0 flagged run(s)"
+    },
+    {
+      "check": "6. Extreme |daily return| > 25%",
+      "status": "AUDIT",
+      "severity": "AUDIT",
+      "detail": "6 event(s) listed for audit (kept, not dropped)"
+    },
+    {
+      "check": "7. Ken French factor integrity",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "5F/Mom identical dates since 2015: True (since 5F start 1963-07-01: True); NaN+sentinel=0; dup dates=0; non-NYSE dates=0; NYSE sessions missing in KF span=0; RF<0: 0; max|factor|=0.1439"
+    },
+    {
+      "check": "8. Stock-return / factor date overlap",
+      "status": "PASS",
+      "severity": "FAIL",
+      "detail": "overlap 2015-01-05..2026-09-30: 2952 return days vs 2952 factor days; only-in-returns=0, only-in-factors=0"
+    },
+    {
+      "check": "9. Ken French publication lag",
+      "status": "AUDIT",
+      "severity": "AUDIT",
+      "detail": "KF end 2026-09-30 vs price end 2026-11-20: lag = 37 NYSE sessions (51 calendar days). Regressions use overlap only; RF carried forward on lag days (SPEC \u00a73.2)"
+    }
+  ],
+  "n_extreme_events": 6,
+  "n_stale_runs": 0,
+  "kf_coverage_end": "2026-09-30",
+  "overlap": {
+    "start": "2015-01-05",
+    "end": "2026-09-30",
+    "days": 2952
+  }
+}

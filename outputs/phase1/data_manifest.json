@@ -1,0 +1,88 @@
+{
+  "phase": 1,
+  "gate_pass": true,
+  "generated_at_utc": "2026-11-22T04:40:27Z",
+  "window": {
+    "start": "2015-01-01",
+    "end": "2026-11-20",
+    "nyse_sessions": 2990
+  },
+  "price_download": {
+    "source": "Yahoo Finance via yfinance",
+    "yfinance_version": "1.8.0",
+    "auto_adjust": true,
+    "request_start": "2015-01-01",
+    "request_end_exclusive": "2026-11-21",
+    "downloaded_at_utc": "2026-11-22T04:39:33Z",
+    "retries": [],
+    "loaded_from_cache": true
+  },
+  "kenneth_french": {
+    "ff5": {
+      "file": "F-F_Research_Data_5_Factors_2x3_daily_CSV.zip",
+      "csv_member": "F-F_Research_Data_5_Factors_2x3_daily.csv",
+      "sha256": "e58577223032aa45071a46686f7068900c371b516c9eb04e28e974c34264f84f",
+      "rows_total": 15918,
+      "first_date": "1963-07-01",
+      "last_date": "2026-09-30",
+      "n_sentinel_values": 0,
+      "n_nan": 0,
+      "duplicate_dates": 0,
+      "monotonic_dates": true
+    },
+    "mom": {
+      "file": "F-F_Momentum_Factor_daily_CSV.zip",
+      "csv_member": "F-F_Momentum_Factor_daily.csv",
+      "sha256": "e56d5bc845544e2993e77353b12c611cfce3149ef754f9b59fc67904ddadd369",
+      "rows_total": 26237,
+      "first_date": "1926-11-03",
+      "last_date": "2026-09-30",
+      "n_sentinel_values": 0,
+      "n_nan": 0,
+      "duplicate_dates": 0,
+      "monotonic_dates": true
+    },
+    "coverage_end": "2026-09-30",
+    "lag_nyse_sessions": 37,
+    "lag_calendar_days": 51
+  },
+  "versions": {
+    "python": "3.12.16",
+    "pandas": "3.1.1",
+    "numpy": "2.5.5",
+    "yfinance": "1.8.0",
+    "pandas_market_calendars": "5.6.1"
+  },
+  "files": {
+    "data/processed/prices_adj_close.csv": {
+      "sha256": "cd9e4af3bd05a85431275f201db65d1e8bd4efb9fcd1570e39c337b8a1cbb15c",
+      "rows": 2990,
+      "cols": 51,
+      "first_date": "2015-01-02",
+      "last_date": "2026-11-20"
+    },
+    "data/processed/returns_daily.csv": {
+      "sha256": "afa2fb9aa7f188b2f7b4c06f1f67152d4968846402116a2d29f1bfec53b8a204",
+      "rows": 2989,
+      "cols": 51,
+      "first_date": "2015-01-05",
+      "last_date": "2026-11-20"
+    },
+    "data/processed/ff5_mom_daily.csv": {
+      "sha256": "7b2adde96dbe7911d59700167ab54c2b908d1dd9ea959b3dc8142cd57c13a89e",
+      "rows": 2953,
+      "cols": 7,
+      "first_date": "2015-01-02",
+      "last_date": "2026-09-30"
+    },
+    "data/raw/yf_adj_close_raw.csv": {
+      "sha256": "cd9e4af3bd05a85431275f201db65d1e8bd4efb9fcd1570e39c337b8a1cbb15c"
+    },
+    "data/raw/kenneth_french/F-F_Research_Data_5_Factors_2x3_daily_CSV.zip": {
+      "sha256": "e58577223032aa45071a46686f7068900c371b516c9eb04e28e974c34264f84f"
+    },
+    "data/raw/kenneth_french/F-F_Momentum_Factor_daily_CSV.zip": {
+      "sha256": "e56d5bc845544e2993e77353b12c611cfce3149ef754f9b59fc67904ddadd369"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+check,status,severity,detail
+0. Request window,PASS,FAIL,0 row(s) outside 2015-01-01..2026-11-20
+1. Ticker coverage,PASS,FAIL,"stocks 50/50, benchmark SPY 1/1"
+2. NYSE trading-day calendar,PASS,FAIL,"expected 2990 XNYS sessions 2015-01-02..2026-11-20, got 2990; missing 0, extra 0"
+3. Missing / invalid values,PASS,FAIL,"152,490 cells (51 x 2990): NaN=0, non-positive=0, inf=0"
+4. Per-ticker date span,PASS,FAIL,all 51 series span 2015-01-02..2026-11-20
+5. Stale prices (>5 identical closes),PASS,FAIL,max identical-close run across universe = 3; 0 flagged run(s)
+6. Extreme |daily return| > 25%,AUDIT,AUDIT,"6 event(s) listed for audit (kept, not dropped)"
+7. Ken French factor integrity,PASS,FAIL,5F/Mom identical dates since 2015: True (since 5F start 1963-07-01: True); NaN+sentinel=0; dup dates=0; non-NYSE dates=0; NYSE sessions missing in KF span=0; RF<0: 0; max|factor|=0.1439
+8. Stock-return / factor date overlap,PASS,FAIL,"overlap 2015-01-05..2026-09-30: 2952 return days vs 2952 factor days; only-in-returns=0, only-in-factors=0"
+9. Ken French publication lag,AUDIT,AUDIT,KF end 2026-09-30 vs price end 2026-11-20: lag = 37 NYSE sessions (51 calendar days). Regressions use overlap only; RF carried forward on lag days (SPEC §3.2)

@@ -221,3 +221,28 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------------------
+# systematic-portfolio-lab (project-specific)
+# ---------------------------------------------------------------------------
+# Local virtual environment
+.venv/
+
+# Downloaded / derived market data (re-creatable via src/01_ingest_data.py;
+# SHA-256 fingerprints of every data file are tracked in outputs/phase1/)
+data/
+
+# Local cache files (yfinance tz/cookie caches, HTTP caches, scratch)
+.cache/
+*.cache
+*.sqlite
+*.sqlite3
+.yf_cache/
+py-yfinance/
+*.tmp
+~$*.xlsx
+.DS_Store
+
+# Outputs (QA reports, Excel workbook, charts) are deliberately TRACKED
+!outputs/
+!outputs/**

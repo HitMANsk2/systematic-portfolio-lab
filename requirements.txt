@@ -1,0 +1,21 @@
+# systematic-portfolio-lab — pinned for bit-for-bit reproducibility (Python 3.12)
+# Phase 1: data ingestion & QA gate
+yfinance==1.8.0
+pandas==3.1.1
+numpy==2.5.5
+requests==2.34.2
+pandas_market_calendars==5.6.1
+
+# Phase 2: portfolio construction / walk-forward backtest
+scipy==1.18.1
+
+# Phase 3: factor attribution, reporting, audit suite
+statsmodels==0.15.0
+matplotlib==3.11.2
+xlsxwriter==3.3.3
+openpyxl==3.1.5
+pytest==9.2.0
+
+# Test-only: independent reference implementation used to cross-check the
+# hand-written closed-form Ledoit-Wolf shrinkage estimator (no ML is used).
+scikit-learn==1.9.1
