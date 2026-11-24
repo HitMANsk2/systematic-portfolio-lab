@@ -2,11 +2,11 @@
 
 A **100% deterministic, zero-ML/LLM, zero-lookahead** US Institutional Portfolio Construction & Factor Risk-Attribution Engine spanning **2015-01-01 to 2026-11-20** (2015 burn-in; **2016-01-05 to 2026-11-20** out-of-sample across 2,737 NYSE trading sessions and 131 monthly T+1 rebalances).
 
-All 3 phases plus the **v1.1 econometric & diagnostic suite** (Active EW attribution, analytical Ledoit-Wolf 2008 HAC Sharpe tests, 4-regime covariance-stress proof, and 131-month GICS sector architecture) are implemented, verified bit-identically deterministic, and audited via `pytest` (`tests/test_portfolio_audit.py`). See [SPEC.md](SPEC.md) for the locked specification and [outputs/portfolio_lab_report.xlsx](outputs/portfolio_lab_report.xlsx) for the formatted 7-tab Excel workbook.
+All 3 phases plus the **v1.2 econometric, diagnostic & CI suite** (Active EW attribution, analytical Ledoit-Wolf 2008 HAC Sharpe tests, 4-regime covariance-stress proof, Dynamic Vol-Target vs. Static Matched-Cash ERC control, 131-month GICS sector architecture, and offline GitHub Actions CI) are implemented, verified bit-identically deterministic, and audited via `pytest` (`tests/test_portfolio_audit.py`). See [SPEC.md](SPEC.md) for the locked specification and [outputs/portfolio_lab_report.xlsx](outputs/portfolio_lab_report.xlsx) for the formatted 7-tab Excel workbook.
 
 > [!WARNING]
 > **Explicit Methodological Caveats**
-> 1. **Ex-Post Survivorship Bias ([SPEC §2.1](SPEC.md#21-survivorship-bias--explicit-disclosure)):** The 50-stock universe consists of *today's* liquid US large-cap leaders backtested over 2015–2026 (including ex-post mega-winners such as NVDA, AVGO, and LLY). Absolute CAGRs and standalone Fama-French alphas are **biased upward** relative to a point-in-time index and **must not be interpreted as investable skill**. To cancel first-order survivorship bias, Section 3 reports **Active Factor Attribution (`R_strategy − R_EW`)** and **Ledoit-Wolf (2008) HAC Sharpe-difference tests** against Equal-Weight (1/N).
+> 1. **Ex-Post Survivorship Bias ([SPEC §2.1](SPEC.md#21-survivorship-bias--explicit-disclosure)):** The 50-stock universe consists of *today's* liquid US large-cap leaders backtested over 2015–2026 (including ex-post mega-winners such as NVDA, AVGO, and LLY). Absolute CAGRs and standalone Fama-French alphas are **biased upward** relative to a point-in-time index and **must not be interpreted as investable skill**. Active attribution (`Strategy − Equal-Weight`) in Section 3 cancels the common average universe return level, while differential survivorship bias across beta/volatility segments cannot be fully removed without historical delisted-constituent data.
 > 2. **Ken French RF Publication Lag ([SPEC §3.2](SPEC.md#32-kenneth-french-factors-official-dartmouth-data-library)):** Official Dartmouth daily 5-Factor and Momentum files end **2026-09-30** (37 NYSE sessions / 51 calendar days before the 2026-11-20 price cutoff).
 >    - All Ken French 6-factor OLS regressions (standalone and active vs. EW) run strictly on the **exact overlap window** (`2016-01-05` to `2026-09-30`, $N = 2{,}700$ daily observations, **0 held-RF proxy days**).
 >    - For the final 37 trading days (`2026-10-01` to `2026-11-20`), the Vol-Targeted ERC cash sleeve and full-sample daily Sharpe ratios carry forward the last published Ken French daily RF (`0.0100%`/day on 2026-09-30, zero look-ahead) and explicitly flag every such day (`rf_is_proxy=1`).
@@ -88,7 +88,7 @@ To isolate the true statistical power of **Ledoit & Wolf (2004)** shrinkage, `sr
 | **SPY Benchmark (0 bps)** | −0.17% (−0.57, 0.5717) | +0.985 (+161.4) | −0.106 (−26.5) | +0.015 (+2.7) | +0.044 (+8.0) | +0.038 (+4.3) | −0.009 (−2.4) | 0.9947 |
 
 #### (b) Active Factor Attribution vs. Equal-Weight (`R_strategy − R_EW`, 10 bps, N = 2,700, NW `maxlags = 8`)
-Regressing active returns over Equal-Weight cancels first-order universe survivorship bias identically by OLS linearity ($\hat{\alpha}_{\text{active}} = \hat{\alpha}_p - \hat{\alpha}_{\text{EW}}$, $\hat{\beta}_{\text{active}} = \hat{\beta}_p - \hat{\beta}_{\text{EW}}$) while sharpening HAC inference on the spread residual:
+Regressing active returns over Equal-Weight cancels the common average universe return level identically by OLS linearity ($\hat{\alpha}_{\text{active}} = \hat{\alpha}_p - \hat{\alpha}_{\text{EW}}$, $\hat{\beta}_{\text{active}} = \hat{\beta}_p - \hat{\beta}_{\text{EW}}$) while sharpening HAC inference on the spread residual (differential survivorship bias across beta/volatility segments cannot be fully removed without historical delisted-constituent data):
 
 | Strategy (vs. EW) | Ann. Active Ret | Active Alpha (t, p) | ΔMkt-RF (t) | ΔSMB (t) | ΔHML (t) | ΔRMW (t) | ΔCMA (t) | ΔMom (t) | Active R² |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -110,7 +110,7 @@ Regressing active returns over Equal-Weight cancels first-order universe survivo
 | **Vol-Targeted ERC (10%)** | 0.902 | −0.041 | 0.098 | −0.42 | 0.6729 | +0.212 | 0.144 | +1.47 | 0.1412 |
 | **SPY Benchmark (0 bps)** | 0.689 | −0.254 | 0.090 | −2.81 | 0.0050 | — | — | — | — |
 
-*Economic takeaway (**DeMiguel, Garlappi & Uppal 2009**; **Ledoit & Wolf 2008**):* Once universe survivorship bias is removed via active attribution against 1/N, **no risk-based optimizer produces statistically positive active alpha** (`−0.53%` to `−1.89%`) or beats 1/N's Sharpe ratio (`all p ≥ 0.255`). Instead, the genuine institutional value of ERC, GMV, and Vol-Targeted ERC lies in **risk engineering**: slashing market beta (`0.907 → 0.588`), loading cleanly onto defensive Quality (`RMW`) and Conservative Investment (`CMA`) factors via Staples/Health Care/Utilities tilts, and cutting crash drawdowns (`−33.72% → −24.25%`) without surrendering statistically distinguishable risk-adjusted efficiency relative to 1/N (`ERC vs. EW: ΔSR = −0.008, p = 0.861`).
+*Economic takeaway (**DeMiguel, Garlappi & Uppal 2009**; **Ledoit & Wolf 2008**):* Once the common average universe return level is canceled via active attribution against 1/N (bearing in mind that differential survivorship across beta/volatility segments cannot be fully removed without historical delisted-constituent data), **no risk-based optimizer produces statistically positive active alpha** (`−0.53%` to `−1.89%`) or beats 1/N's Sharpe ratio (`all p ≥ 0.255`). Instead, the genuine institutional value of ERC, GMV, and Vol-Targeted ERC lies in **risk engineering**: slashing market beta (`0.907 → 0.588`), loading cleanly onto defensive Quality (`RMW`) and Conservative Investment (`CMA`) factors via Staples/Health Care/Utilities tilts, and cutting crash drawdowns (`−33.72% → −24.25%`) without surrendering statistically distinguishable risk-adjusted efficiency relative to 1/N (`ERC vs. EW: ΔSR = −0.008, p = 0.861`).
 
 ![Ken French 6-Factor Loadings and Annualized Newey-West Alpha](outputs/charts/03_factor_attribution.png)
 
@@ -132,9 +132,23 @@ Regressing active returns over Equal-Weight cancels first-order universe survivo
 | **Vol-Targeted ERC (10%)** | −24.21% / −24.21% / 260d *(21.9% cash)* | −9.97% / −10.79% / 133d *(35.9% cash)* | −3.60% / −3.99% / 8d *(0.0% cash)* |
 | **SPY Benchmark** | −33.72% / −33.72% / 97d | −24.50% / −24.50% / 294d | −8.41% / −8.41% / 32d |
 
+**Dynamic Vol-Targeting vs. Static Matched-Cash ERC Exposure Control (10 bps, Monthly T+1 Schedule, 2016–2026):**
+
+To test whether monthly 63-day volatility targeting adds genuine downside timing beyond simply holding less equity, `src/03b_diagnostics.py` compares `Vol-Targeted ERC (10%, Unlev.)` against a static matched-average-exposure blend (`83.9% ERC + 16.1% RF`, rebalanced monthly on the exact same schedule at 10 bps):
+
+| Portfolio | Avg. Cash | CAGR (10 bps) | Ann. Vol | Sharpe | Max DD | COVID-19 Max DD | 2022 Bear Max DD | Ann. Turnover |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Dynamic Vol-Targeted ERC (10%, Unlev.)** | 16.09% | 12.57% | 11.32% | 0.902 | −24.25% | −24.21% | −10.79% | 57.8% |
+| **Static Matched-Cash ERC (83.9% ERC / 16.1% RF)** | 16.02% | 14.33% | 12.69% | 0.940 | −26.87% | −26.84% | −13.01% | 31.0% |
+| **Unscaled ERC (100% Equity Reference)** | 0.00% | 16.61% | 15.24% | 0.935 | −31.70% | −31.67% | −15.53% | 36.8% |
+| **Difference (Dynamic − Static Matched-Cash)** | +0.07% | **−1.76%** | **−1.37%** | **−0.038** | **+2.62%** | **+2.63%** | **+2.22%** | +26.8% |
+
+*Ledoit-Wolf (2008) HAC Sharpe-Difference Test (`Dynamic − Static`, $N = 2{,}737$, Bartlett `maxlags = 8`):* **$\Delta\text{SR} = -0.038$**, $\text{HAC SE} = 0.091$, $z = -0.42$, **two-sided $p = 0.6753$**.
+*Honest empirical takeaway:* Dynamic volatility targeting genuinely delivers tighter realized volatility (`−1.37 pp`) and shallower left-tail crash drawdowns (`+2.63 pp` in COVID-19, `+2.22 pp` in 2022) than holding the same average cash statically. However, it **does not** improve full-sample Sharpe or CAGR — reactive cash de-risking (peaking at `83.1%` cash after the March 2020 shock) lagged rapid V-shaped recoveries and incurred `+26.8 pp` higher annual turnover, leaving Sharpe slightly lower and statistically indistinguishable from the static blend ($p = 0.6753$). Monthly 63-day unlevered vol targeting acts as a genuine **volatility/tail-risk governor**, not a free-lunch Sharpe enhancer.
+
 ---
 
-## Quick Start & End-to-End Reproduction
+## Quick Start, Offline CI & End-to-End Reproduction
 
 ```bash
 python3 -m venv .venv
@@ -150,15 +164,20 @@ python src/02_run_backtests.py
 # Phase 2B — Ken French 6-factor OLS, Active EW attribution, Ledoit-Wolf (2008) Sharpe tests & crash audits
 python src/03_factor_attribution.py
 
-# Phase 2C — 4-regime Covariance-Stress diagnostic & 131-month GICS sector breakdown
+# Phase 2C — 4-regime Covariance-Stress diagnostic, GICS sector breakdown & Vol-Target static-cash control
 python src/03b_diagnostics.py
 
 # Phase 3 — 5 publication charts (outputs/charts/) & 7-tab Excel workbook (outputs/portfolio_lab_report.xlsx)
 python src/04_export_report.py
 
-# Audit Suite — Verify Ledoit-Wolf, zero-lookahead, constraints, ERC parity, OLS linearity, LW 2008, Excel & charts
+# Audit Suite — Full local run (17 tests incl. local data/ snapshot SHA-256 verification)
 pytest -v
+
+# Offline CI Mode — Runs on a fresh git checkout with zero data/ and zero network calls (13 tests, 0 warnings)
+pytest -v -m "not local_data"
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) automatically runs the offline audit suite (`pytest -v -m "not local_data"`) on Python 3.11 on every push and pull request to `main`.
 
 ### Reproducibility Note
 `yfinance` back-adjusts historical close prices whenever new dividends or splits occur. Downstream scripts consume only the QA-gated snapshot in `data/processed/`, whose SHA-256 digests are locked and tracked in [outputs/phase1/data_manifest.json](outputs/phase1/data_manifest.json). Single-threaded BLAS (`OMP_NUM_THREADS=1`, etc.) is pinned prior to NumPy import, and all statistical tests (including the analytical Ledoit-Wolf 2008 delta-method HAC test) use zero randomness/bootstrap for bit-identical execution.
@@ -168,22 +187,24 @@ pytest -v
 ## Repository Layout
 
 ```
-SPEC.md                              Locked 3-phase specification (v1.1)
+SPEC.md                              Locked 3-phase specification (v1.2)
 requirements.txt                     Pinned Python 3.12 dependencies
+pytest.ini                           Pytest configuration & local_data marker registry
+.github/workflows/ci.yml             Offline Python 3.11 GitHub Actions CI workflow
 src/
   common.py                          Shared config: 50-stock universe, 10 GICS sectors, NYSE calendar, I/O helpers
   01_ingest_data.py                  Phase 1: yfinance + Dartmouth Ken French ingestion & QA gate
   02_run_backtests.py                Phase 2A: 6 core optimizers, drift-adjusted turnover, 0/5/10/25 bps sweep
   03_factor_attribution.py           Phase 2B: Ken French 6F OLS, Active EW attribution, LW (2008) Sharpe tests & crashes
-  03b_diagnostics.py                 Phase 2C: 4-regime Covariance-Stress proof & 131-month GICS sector breakdown
+  03b_diagnostics.py                 Phase 2C: 4-regime Covariance-Stress proof, GICS sectors & Vol-Target static-cash control
   04_export_report.py                Phase 3: 5 matplotlib charts & 7-tab Excel workbook export
 tests/
-  test_portfolio_audit.py            Pytest audit suite (15 tests, 0 warnings)
+  test_portfolio_audit.py            Pytest audit suite (13 offline CI tests + 4 local_data tests, 0 warnings)
 data/                                (git-ignored) Raw & QA-gated price/return/factor snapshots
 outputs/                             (tracked)
   phase1/                            QA summary, ticker coverage, 6 verified >25% moves, SHA-256 manifest
   phase2/                            Daily returns/NAVs (0/5/10/25 bps), weights, turnover, LW diagnostics
-  phase3/                            Newey-West OLS, active EW OLS, LW 2008 Sharpe tests, stress regimes, GICS sectors, crashes
+  phase3/                            Newey-West OLS, active EW OLS, LW 2008 Sharpe tests, stress regimes, GICS sectors, vol-target control, crashes
   charts/                            5 publication PNG charts (embedded above & inside Excel)
   portfolio_lab_report.xlsx          Formatted 7-tab Excel workbook with live formulas & embedded charts
 ```

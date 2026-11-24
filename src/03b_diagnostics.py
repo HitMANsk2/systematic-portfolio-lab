@@ -1,7 +1,8 @@
-"""Phase 2C — Standalone Covariance-Stress Regimes & GICS Sector Allocation Diagnostics.
+"""Phase 2C — Standalone Covariance-Stress Regimes, GICS Sector Allocation &
+Dynamic Vol-Targeting vs. Static-Cash Exposure Control Diagnostics.
 
 Preserves all 6 core baseline backtest return series in outputs/phase2/ completely
-untouched while running two institutional diagnostics on the exact same 2016–2026
+untouched while running three institutional diagnostics on the exact same 2016–2026
 monthly T+1 walk-forward schedule (zero look-ahead, 100% deterministic):
 
 1. Covariance-Stress Diagnostic (Jagannathan & Ma 2003 / Ledoit & Wolf 2004 Proof):
@@ -14,6 +15,12 @@ monthly T+1 walk-forward schedule (zero look-ahead, 100% deterministic):
 2. GICS Sector Allocation Breakdown:
    Computes monthly, mean, min, max, and std GICS sector weights (10 sectors + Cash)
    across all 131 rebalances for all 6 core strategies from target_weights_history.csv.
+
+3. Dynamic Vol-Targeting vs. Static-Cash Exposure Control:
+   Compares Vol-Targeted ERC (10%, Unlev.) against a matched-average-exposure static
+   blend ((1 - mean_cash) * ERC + mean_cash * RF, rebalanced monthly on the identical
+   2016–2026 T+1 schedule at 10 bps) with full-sample metrics, COVID-19 & 2022 crash
+   drawdowns, and the analytical Ledoit-Wolf (2008) HAC Sharpe-ratio difference test.
 """
 from __future__ import annotations
 
@@ -31,15 +38,16 @@ import pandas as pd  # noqa: E402
 log = C.get_logger("phase2_diagnostics")
 
 
-def _load_backtest_module():
-    spec = importlib.util.spec_from_file_location("run_backtests_mod", SRC_DIR / "02_run_backtests.py")
+def _load_local_module(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, SRC_DIR / filename)
     mod = importlib.util.module_from_spec(spec)
     assert spec is not None and spec.loader is not None
     spec.loader.exec_module(mod)
     return mod
 
 
-BT = _load_backtest_module()
+BT = _load_local_module("run_backtests_mod", "02_run_backtests.py")
+EC = _load_local_module("factor_attribution_mod", "03_factor_attribution.py")
 
 STRESS_REGIMES: list[dict] = [
     {
@@ -141,13 +149,10 @@ def run_covariance_stress_diagnostics(returns_df: pd.DataFrame, factors_df: pd.D
         cond_nums: dict[str, list[float]] = {"Sample": [], "Ledoit-Wolf": []}
         eff_ns: dict[str, list[float]] = {"Sample": [], "Ledoit-Wolf": []}
         lw_deltas: list[float] = []
-        actual_obs_list: list[int] = []
 
         for T, E in schedule:
-            # Strict zero-lookahead slice <= T
             hist = returns_df.loc[returns_df.index <= T, C.TICKERS]
             win = hist.iloc[-win_len:].to_numpy(dtype=np.float64)
-            actual_obs_list.append(win.shape[0])
 
             cov_s = BT.sample_covariance(win)
             cov_lw, delta, _ = BT.ledoit_wolf_shrinkage(win)
@@ -256,7 +261,6 @@ def compute_gics_sector_weights(weight_history_df: pd.DataFrame) -> tuple[pd.Dat
             })
     summary_df = pd.DataFrame(summary_rows)
 
-    # Compact pivot: rows = 10 GICS sectors + Cash; columns = mean/min/max per strategy
     pivot_rows: list[dict] = []
     for sleeve in SECTOR_SLEEVES:
         prow: dict = {
@@ -274,7 +278,133 @@ def compute_gics_sector_weights(weight_history_df: pd.DataFrame) -> tuple[pd.Dat
 
 
 # ===========================================================================
-# 4. Main Runner
+# 4. Dynamic Vol-Targeting vs. Static Matched-Cash Exposure Control (10 bps)
+# ===========================================================================
+def _window_dd_and_ret(nav_full: pd.Series, start_str: str, end_str: str) -> tuple[float, float, int | None]:
+    start = pd.Timestamp(start_str)
+    end = pd.Timestamp(end_str)
+    nav_win = nav_full.loc[start:end]
+    cum_ret = float(nav_win.iloc[-1] / nav_win.iloc[0] - 1.0)
+    run_max = nav_win.cummax()
+    dd_win = nav_win / run_max - 1.0
+    trough_date = dd_win.idxmin()
+    max_dd = float(dd_win.loc[trough_date])
+    peak_val = float(run_max.loc[trough_date])
+    post = nav_full.loc[trough_date:]
+    rec = post[(post.index > trough_date) & (post >= peak_val - 1e-12)]
+    rec_days = int(nav_full.index.get_loc(rec.index[0]) - nav_full.index.get_loc(trough_date)) if not rec.empty else None
+    return cum_ret, max_dd, rec_days
+
+
+def run_voltarget_static_cash_control(
+    returns_df: pd.DataFrame,
+    factors_df: pd.DataFrame,
+    weight_history_df: pd.DataFrame,
+) -> pd.DataFrame:
+    """Compare Dynamic Vol-Targeted ERC (10%, Unlev.) against a Static Matched-Cash ERC
+    control ((1 - mean_cash) * ERC + mean_cash * RF, monthly T+1 rebalanced, 10 bps).
+
+    Uses the exact realized mean cash weight of Vol-Targeted ERC from Phase 2A and tests
+    the Sharpe-ratio difference via the analytical Ledoit-Wolf (2008) HAC test (maxlags=8).
+    """
+    ret10 = C.read_timeseries_csv(C.PHASE2_OUT / "daily_returns_10bps.csv")
+    nav10 = C.read_timeseries_csv(C.PHASE2_OUT / "daily_nav_10bps.csv")
+    cash_df = C.read_timeseries_csv(C.PHASE2_OUT / "daily_cash_weights.csv")
+    perf_df = pd.read_csv(C.PHASE2_OUT / "performance_summary.csv")
+
+    mean_cash = float(cash_df["ERC_VolTarget_10pct_cash_weight"].mean())
+    risky_scale = 1.0 - mean_cash
+
+    schedule = BT.build_rebalance_schedule(returns_df.index)
+    rf_aligned = BT.build_aligned_rf(returns_df.index, factors_df)
+    erc_wh = weight_history_df[weight_history_df["strategy"] == "ERC"].set_index("exec_date")
+
+    static_targets: dict[pd.Timestamp, tuple[np.ndarray, float]] = {}
+    for _, E in schedule:
+        w_erc = erc_wh.loc[E.strftime("%Y-%m-%d"), C.TICKERS].to_numpy(dtype=np.float64)
+        static_targets[E] = (risky_scale * w_erc, mean_cash)
+
+    sim_static = BT.simulate_strategy(
+        stock_returns=returns_df[C.TICKERS],
+        rf_series=rf_aligned["RF"],
+        schedule=schedule,
+        targets_by_exec=static_targets,
+        cost_bps=float(C.BASE_COST_BPS),
+    )
+
+    ret_static = sim_static["daily_ret_net"]
+    nav_static = sim_static["nav"]
+    cash_static = sim_static["daily_cash_wt"]
+    log_static = pd.DataFrame(sim_static["rebalance_log"])
+    ann_to_static = float(12.0 * log_static.loc[~log_static["is_initial_build"], "one_way_turnover"].mean())
+
+    ret_dyn = ret10["ERC_VolTarget_10pct"]
+    nav_dyn = nav10["ERC_VolTarget_10pct"]
+    rf_oos = ret10["RF"]
+
+    # Analytical Ledoit-Wolf (2008) HAC Sharpe test: Dynamic Vol-Target ERC minus Static Matched-Cash ERC
+    lw_test = EC.ledoit_wolf_sharpe_test(ret_dyn - rf_oos, ret_static - rf_oos, maxlags=8)
+
+    def _summarize(key: str, label: str, nav: pd.Series, ret: pd.Series, avg_cash: float, ann_to: float) -> dict:
+        n_days = len(ret)
+        cagr = float(nav.iloc[-1] ** (C.TRADING_DAYS / n_days) - 1.0)
+        ann_vol = float(ret.std(ddof=1) * np.sqrt(C.TRADING_DAYS))
+        ex = ret - rf_oos
+        sharpe = float((ex.mean() / ex.std(ddof=1)) * np.sqrt(C.TRADING_DAYS))
+        down = np.minimum(ex.to_numpy(dtype=np.float64), 0.0)
+        sortino = float((ex.mean() * C.TRADING_DAYS) / (np.sqrt(np.mean(down * down)) * np.sqrt(C.TRADING_DAYS)))
+        dd_all = BT.compute_drawdown_stats(nav)
+        calmar = float(cagr / abs(dd_all["max_dd"])) if dd_all["max_dd"] < 0.0 else 0.0
+
+        cov_ret, cov_dd, cov_rec = _window_dd_and_ret(nav, "2020-02-19", "2020-03-23")
+        b22_ret, b22_dd, b22_rec = _window_dd_and_ret(nav, "2022-01-03", "2022-10-12")
+        yen_ret, yen_dd, yen_rec = _window_dd_and_ret(nav, "2024-07-16", "2024-08-05")
+
+        return {
+            "strategy": key,
+            "label": label,
+            "cost_bps": int(C.BASE_COST_BPS),
+            "target_static_cash": mean_cash if key == "ERC_Static_Matched_Cash" else np.nan,
+            "avg_cash_weight": float(avg_cash),
+            "ending_wealth": float(nav.iloc[-1]),
+            "cagr": cagr,
+            "ann_vol": ann_vol,
+            "sharpe": sharpe,
+            "sortino": sortino,
+            "max_dd": float(dd_all["max_dd"]),
+            "calmar": calmar,
+            "ann_turnover": float(ann_to),
+            "covid_cum_return": cov_ret,
+            "covid_max_dd": cov_dd,
+            "covid_recovery_days": cov_rec,
+            "bear2022_cum_return": b22_ret,
+            "bear2022_max_dd": b22_dd,
+            "bear2022_recovery_days": b22_rec,
+            "yencarry2024_cum_return": yen_ret,
+            "yencarry2024_max_dd": yen_dd,
+            "yencarry2024_recovery_days": yen_rec,
+            "lw2008_delta_sharpe_vs_static": float(lw_test["delta_sharpe"]) if key == "ERC_VolTarget_10pct" else 0.0,
+            "lw2008_hac_se": float(lw_test["hac_se"]) if key == "ERC_VolTarget_10pct" else 0.0,
+            "lw2008_z_stat": float(lw_test["z_stat"]) if key == "ERC_VolTarget_10pct" else 0.0,
+            "lw2008_p_value": float(lw_test["p_value"]) if key == "ERC_VolTarget_10pct" else 1.0,
+        }
+
+    p10_vt = perf_df[(perf_df["strategy"] == "ERC_VolTarget_10pct") & (perf_df["cost_bps"] == C.BASE_COST_BPS)].iloc[0]
+    p10_erc = perf_df[(perf_df["strategy"] == "ERC") & (perf_df["cost_bps"] == C.BASE_COST_BPS)].iloc[0]
+
+    rows = [
+        _summarize("ERC_VolTarget_10pct", "Dynamic Vol-Targeted ERC (10%, Unlev.)",
+                   nav_dyn, ret_dyn, mean_cash, float(p10_vt["ann_turnover"])),
+        _summarize("ERC_Static_Matched_Cash", f"Static Matched-Cash ERC ({risky_scale:.1%} ERC / {mean_cash:.1%} RF)",
+                   nav_static, ret_static, float(cash_static.mean()), ann_to_static),
+        _summarize("ERC", "Unscaled ERC (100% Equity Reference)",
+                   nav10["ERC"], ret10["ERC"], 0.0, float(p10_erc["ann_turnover"])),
+    ]
+    return pd.DataFrame(rows)
+
+
+# ===========================================================================
+# 5. Main Runner
 # ===========================================================================
 def run_diagnostics() -> dict:
     returns_df = C.load_returns()
@@ -283,12 +413,14 @@ def run_diagnostics() -> dict:
 
     stress_df = run_covariance_stress_diagnostics(returns_df, factors_df)
     sec_monthly_df, sec_summary_df, sec_pivot_df = compute_gics_sector_weights(wh_df)
+    vt_ctrl_df = run_voltarget_static_cash_control(returns_df, factors_df, wh_df)
 
     return {
         "stress_df": stress_df,
         "sec_monthly_df": sec_monthly_df,
         "sec_summary_df": sec_summary_df,
         "sec_pivot_df": sec_pivot_df,
+        "vt_ctrl_df": vt_ctrl_df,
     }
 
 
@@ -299,12 +431,13 @@ def save_outputs(res: dict) -> None:
     res["sec_monthly_df"].to_csv(out / "gics_sector_weights_monthly.csv", index=False, lineterminator="\n")
     res["sec_summary_df"].to_csv(out / "gics_sector_weights_summary.csv", index=False, lineterminator="\n")
     res["sec_pivot_df"].to_csv(out / "gics_sector_weights_pivot.csv", index=False, lineterminator="\n")
+    res["vt_ctrl_df"].to_csv(out / "voltarget_vs_static_cash_control.csv", index=False, lineterminator="\n")
     log.info("Phase 2C diagnostic outputs written to %s", out.relative_to(C.ROOT))
 
 
 def print_summary(res: dict) -> None:
     stress = res["stress_df"]
-    piv = res["sec_pivot_df"]
+    vt = res["vt_ctrl_df"]
     bar = "=" * 124
 
     print(f"\n{bar}")
@@ -323,12 +456,24 @@ def print_summary(res: dict) -> None:
     print(disp.to_string(index=False))
 
     print(f"\n{bar}")
-    print("MEAN GICS SECTOR ALLOCATION ACROSS ALL 131 REBALANCES (2016-01 .. 2026-11)")
+    print("DYNAMIC VOL-TARGETING vs. STATIC MATCHED-CASH ERC EXPOSURE CONTROL (10 bps, 2016-01-05 .. 2026-11-20)")
     print(bar)
-    s_disp = pd.DataFrame({"Sector": piv["sector"], "N": piv["n_stocks"]})
-    for sk in C.STRATEGY_KEYS:
-        s_disp[sk] = piv[f"{sk}_mean"].map(lambda x: f"{x:.1%}")
-    print(s_disp.to_string(index=False))
+    vdisp = pd.DataFrame({
+        "Strategy": vt["label"],
+        "Avg_Cash": vt["avg_cash_weight"].map(lambda x: f"{x:.2%}"),
+        "CAGR": vt["cagr"].map(lambda x: f"{x:.2%}"),
+        "Ann_Vol": vt["ann_vol"].map(lambda x: f"{x:.2%}"),
+        "Sharpe": vt["sharpe"].map(lambda x: f"{x:.3f}"),
+        "Max_DD": vt["max_dd"].map(lambda x: f"{x:.2%}"),
+        "COVID_DD": vt["covid_max_dd"].map(lambda x: f"{x:.2%}"),
+        "2022_DD": vt["bear2022_max_dd"].map(lambda x: f"{x:.2%}"),
+        "Ann_TO": vt["ann_turnover"].map(lambda x: f"{x:.1%}"),
+    })
+    print(vdisp.to_string(index=False))
+    dyn = vt.iloc[0]
+    print(f"\nLedoit-Wolf (2008) HAC Sharpe Test (Dynamic Vol-Target ERC minus Static Matched-Cash ERC, maxlags=8):")
+    print(f"  Delta-Sharpe = {dyn['lw2008_delta_sharpe_vs_static']:+.3f} | HAC SE = {dyn['lw2008_hac_se']:.3f} | "
+          f"z = {dyn['lw2008_z_stat']:+.2f} | two-sided p = {dyn['lw2008_p_value']:.4f}")
     print(f"{bar}\n")
 
 

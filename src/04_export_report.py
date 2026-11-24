@@ -167,6 +167,7 @@ def load_all_data() -> dict:
         "stress": pd.read_csv(C.PHASE3_OUT / "covariance_stress_regimes.csv"),
         "sec_summary": pd.read_csv(C.PHASE3_OUT / "gics_sector_weights_summary.csv"),
         "sec_pivot": pd.read_csv(C.PHASE3_OUT / "gics_sector_weights_pivot.csv"),
+        "vt_ctrl": pd.read_csv(C.PHASE3_OUT / "voltarget_vs_static_cash_control.csv"),
         "econ_meta": json.loads((C.PHASE3_OUT / "econometrics_meta.json").read_text()),
         "qa_summary": pd.read_csv(C.PHASE1_OUT / "qa_summary.csv"),
         "qa_extremes": pd.read_csv(C.PHASE1_OUT / "qa_extreme_returns.csv"),
@@ -680,6 +681,7 @@ def build_excel_workbook(data: dict) -> Path:
     crash = data["crash"]
     stress = data["stress"]
     sec_pivot = data["sec_pivot"]
+    vt_ctrl = data["vt_ctrl"]
     bt_meta = data["bt_meta"]
     econ_meta = data["econ_meta"]
 
@@ -694,11 +696,13 @@ def build_excel_workbook(data: dict) -> Path:
         f"({bt_meta['n_oos_days']:,} NYSE sessions, {bt_meta['n_rebalances']} monthly T+1 rebalances, 50 US Large-Caps + SPY)",
         15,
     )
-    ws1.set_row(3, 38)
+    ws1.set_row(3, 44)
     ws1.merge_range(
         3, 0, 3, 14,
         "DISCLOSURES: (1) Survivorship Bias — Universe consists of 50 surviving 2026 blue-chip leaders backtested over 2015–2026; "
-        "absolute returns and factor alphas are biased upward vs. a point-in-time index (SPEC §2.1). "
+        "absolute returns and standalone factor alphas are biased upward vs. a point-in-time index (SPEC §2.1). Active attribution "
+        "(Strategy − Equal-Weight) cancels the common average universe return level, while differential survivorship bias across beta/volatility "
+        "segments cannot be fully removed without historical delisted-constituent data. "
         f"(2) Ken French RF Lag — Published factors end {econ_meta['ols_overlap_end']}; final {bt_meta['n_held_rf_days']} trading days "
         f"({bt_meta['held_rf_start']}..{bt_meta['held_rf_end']}) hold the last published daily RF ({bt_meta['held_rf_daily_value']:.4%}) for cash/Sharpe; "
         "OLS factor regressions use strictly the exact overlap window with 0 proxy RF days.",
@@ -946,7 +950,7 @@ def build_excel_workbook(data: dict) -> Path:
     # Section 3: Active Factor Attribution vs. Equal-Weight (R_strategy - R_EW, 10 bps)
     ws3.merge_range(
         r3, 0, r3, 17,
-        "3. Active 6-Factor Attribution vs. Equal-Weight (R_strategy − R_EW, 10 bps Base Case; Cancels First-Order Survivorship Bias)",
+        "3. Active 6-Factor Attribution vs. Equal-Weight (R_strategy − R_EW, 10 bps Base Case; Cancels Common Average Universe Return Level)",
         F["sec"],
     )
     act_hdrs = [
@@ -1077,7 +1081,106 @@ def build_excel_workbook(data: dict) -> Path:
             ws4.write_number(r, 12, row["avg_cash_weight"], F["pct2"])
         cur_r = hr + 1 + len(sub10) + 2
 
-    ws4.set_column(0, 0, 32)
+    # Section 4 on Crash_Stress_Tests: Dynamic Vol-Targeting vs. Static Matched-Cash ERC Control
+    ws4.set_row(cur_r, 22)
+    ws4.merge_range(
+        cur_r, 0, cur_r, 12,
+        "Dynamic Vol-Targeting vs. Static Matched-Cash ERC Exposure Control (10 bps, Monthly T+1 Schedule, 2016–2026)",
+        F["sec"],
+    )
+    vt_hdrs = [
+        "Portfolio", "Avg. Cash\nWeight", "CAGR\n(10 bps)", "Ann. Vol", "Sharpe",
+        "Sortino", "Full Max DD", "Calmar", "Ann.\nTurnover",
+        "COVID-19\nMax DD", "COVID\nRec. Days", "2022 Bear\nMax DD", "2022\nRec. Days",
+    ]
+    hr_vt = cur_r + 1
+    ws4.set_row(hr_vt, 28)
+    for c, h in enumerate(vt_hdrs):
+        ws4.write(hr_vt, c, h, F["hdr_l"] if c == 0 else F["hdr"])
+
+    for i, row in vt_ctrl.iterrows():
+        r = hr_vt + 1 + i
+        ws4.set_row(r, 19)
+        is_ref = row["strategy"] == "ERC"
+        ws4.write(r, 0, row["label"], F["txt_b"] if is_ref else F["txt"])
+        ws4.write_number(r, 1, float(row["avg_cash_weight"]), F["pct2"])
+        ws4.write_number(r, 2, float(row["cagr"]), F["pct2"])
+        ws4.write_number(r, 3, float(row["ann_vol"]), F["pct2"])
+        ws4.write_number(r, 4, float(row["sharpe"]), F["dec3"])
+        ws4.write_number(r, 5, float(row["sortino"]), F["dec2"])
+        ws4.write_number(r, 6, float(row["max_dd"]), F["pct2"])
+        cagr_c = xl_rowcol_to_cell(r, 2)
+        dd_c = xl_rowcol_to_cell(r, 6)
+        ws4.write_formula(r, 7, f"=IF({dd_c}=0,0,{cagr_c}/ABS({dd_c}))", F["dec2"], value=float(row["calmar"]))
+        ws4.write_number(r, 8, float(row["ann_turnover"]), F["pct2"])
+        ws4.write_number(r, 9, float(row["covid_max_dd"]), F["pct2"])
+        ws4.write_number(r, 10, int(row["covid_recovery_days"]), F["int"])
+        ws4.write_number(r, 11, float(row["bear2022_max_dd"]), F["pct2"])
+        ws4.write_number(r, 12, int(row["bear2022_recovery_days"]), F["int"])
+
+    # Difference row: Dynamic Vol-Target ERC minus Static Matched-Cash ERC
+    r_dyn = hr_vt + 1
+    r_sta = hr_vt + 2
+    r_diff = hr_vt + 4
+    ws4.set_row(r_diff, 19)
+    dyn_row = vt_ctrl.iloc[0]
+    sta_row = vt_ctrl.iloc[1]
+    ws4.write(r_diff, 0, "Difference (Dynamic Vol-Target − Static Matched-Cash)", F["txt_b"])
+    for c, col_k, fmt_d in [
+        (1, "avg_cash_weight", F["pct2_s"]),
+        (2, "cagr", F["pct2_s"]),
+        (3, "ann_vol", F["pct2_s"]),
+        (4, "sharpe", F["dec3_s"]),
+        (5, "sortino", F["dec2_s"]),
+        (6, "max_dd", F["pct2_s"]),
+        (7, "calmar", F["dec2_s"]),
+        (8, "ann_turnover", F["pct2_s"]),
+        (9, "covid_max_dd", F["pct2_s"]),
+        (11, "bear2022_max_dd", F["pct2_s"]),
+    ]:
+        ws4.write_formula(
+            r_diff, c,
+            f"={xl_rowcol_to_cell(r_dyn, c)}-{xl_rowcol_to_cell(r_sta, c)}",
+            fmt_d,
+            value=float(dyn_row[col_k] - sta_row[col_k]),
+        )
+    ws4.write_formula(r_diff, 10, f"={xl_rowcol_to_cell(r_dyn, 10)}-{xl_rowcol_to_cell(r_sta, 10)}", F["int"],
+                      value=int(dyn_row["covid_recovery_days"] - sta_row["covid_recovery_days"]))
+    ws4.write_formula(r_diff, 12, f"={xl_rowcol_to_cell(r_dyn, 12)}-{xl_rowcol_to_cell(r_sta, 12)}", F["int"],
+                      value=int(dyn_row["bear2022_recovery_days"] - sta_row["bear2022_recovery_days"]))
+
+    # Ledoit-Wolf (2008) HAC Sharpe-Ratio Difference Test sub-block
+    r_lw = r_diff + 2
+    ws4.set_row(r_lw, 22)
+    ws4.merge_range(
+        r_lw, 0, r_lw, 12,
+        "Ledoit-Wolf (2008) Analytical HAC Sharpe Test: Dynamic Vol-Target ERC vs. Static Matched-Cash ERC (N=2,737, Bartlett maxlags=8)",
+        F["sec"],
+    )
+    ws4.set_row(r_lw + 1, 22)
+    for c, h in enumerate(["Test Comparison", "Δ Sharpe", "HAC SE", "z-stat", "Two-Sided p"]):
+        ws4.write(r_lw + 1, c, h, F["hdr_l"] if c == 0 else F["hdr"])
+    ws4.merge_range(r_lw + 1, 5, r_lw + 1, 12, "Economic Finding", F["hdr_l"])
+    ws4.set_row(r_lw + 2, 30)
+    ws4.write(r_lw + 2, 0, "Dynamic Vol-Target ERC − Static Matched-Cash ERC", F["txt"])
+    ws4.write_formula(r_lw + 2, 1, f"={xl_rowcol_to_cell(r_diff, 4)}", F["dec3_s"],
+                      value=float(dyn_row["lw2008_delta_sharpe_vs_static"]))
+    ws4.write_number(r_lw + 2, 2, float(dyn_row["lw2008_hac_se"]), F["dec3"])
+    ws4.write_formula(
+        r_lw + 2, 3,
+        f"={xl_rowcol_to_cell(r_lw + 2, 1)}/{xl_rowcol_to_cell(r_lw + 2, 2)}",
+        F["dec2_s"],
+        value=float(dyn_row["lw2008_z_stat"]),
+    )
+    ws4.write_number(r_lw + 2, 4, float(dyn_row["lw2008_p_value"]), F["dec4"])
+    ws4.merge_range(
+        r_lw + 2, 5, r_lw + 2, 12,
+        "Dynamic vol-targeting cuts vol (-1.37 pp) and crisis drawdowns (COVID -2.63 pp, 2022 -2.22 pp) beyond static cash, "
+        "but trails on CAGR (-1.76 pp) & Sharpe (ΔSR = -0.038, p = 0.675) due to defensive lag during V-shaped rebounds.",
+        F["txt_w"],
+    )
+
+    ws4.set_column(0, 0, 44)
     ws4.set_column(1, 12, 13.0)
     ws4.freeze_panes(5, 1)
 
@@ -1432,20 +1535,20 @@ def build_excel_workbook(data: dict) -> Path:
     add_banner(
         ws7,
         "Locked Methodology, Disclosures & Phase 1 Zero-Silent-Drop QA Audit",
-        "100% deterministic, zero-ML/LLM, zero-lookahead design per SPEC.md (v1.1).",
+        "100% deterministic, zero-ML/LLM, zero-lookahead design per SPEC.md (v1.2).",
         7,
     )
     ws7.merge_range(3, 0, 3, 6, "1. Locked Design Rules & Explicit Disclosures", F["sec"])
     meth_rows = [
         ("Determinism", "Pure closed-form & convex optimization (NumPy/SciPy/statsmodels). Single-threaded BLAS pinned; zero randomness, zero bootstrap, zero ML, zero LLM."),
-        ("Universe & Survivorship Bias", "50 continuously listed US large-caps across 10 GICS sectors + SPY benchmark. EX-POST SURVIVORSHIP BIAS: today's blue chips backtested over 2015–2026 inflate absolute returns and factor alphas vs. point-in-time indices."),
+        ("Universe & Survivorship Bias", "50 continuously listed US large-caps across 10 GICS sectors + SPY benchmark. EX-POST SURVIVORSHIP BIAS: today's blue chips backtested over 2015–2026 inflate absolute returns and standalone alphas vs. point-in-time indices. Active attribution (Strategy − Equal-Weight) cancels the common average universe return level, while differential survivorship bias across beta/volatility segments cannot be fully removed without historical delisted-constituent data."),
         ("Walk-Forward Timing", "2015 calendar year burn-in (no P&L). Weights estimated strictly on returns <= month-end date T (trailing 252d; 251d on initial 2015-12-31). Executed at T+1 close (first exec 2016-01-04; OOS daily P&L 2016-01-05..2026-11-20)."),
         ("Buy-and-Hold Drift & Costs", "Weights drift daily between rebalances. One-way turnover TO_E = 0.5 * sum_i |w*_i - w^drift_i| (equity sleeve). Proportional cost = c * sum_i |w*_i - w^drift_i| deducted from NAV at close of E across c in {0, 5, 10, 25} bps; cash leg free."),
         ("6 Core Strategies", "(1) EW (1/50); (2) IVP (1/sigma_i, 252d); (3) GMV-Sample (long-only, 10% cap, 252d sample cov); (4) GMV-LW (hand-rolled Ledoit-Wolf 2004, 10% cap); (5) ERC (log-barrier damped Newton, RC parity < 1e-12); (6) Unlevered 10% Vol-Targeted ERC (63d realized vol <= T, scale = min(1, 10%/vol_63d), cash earns daily Ken French RF)."),
         ("Ken French RF Lag", f"Published Ken French 5F + Mom files end {econ_meta['ols_overlap_end']} (37 NYSE sessions before 2026-11-20). Factor OLS uses strictly the exact overlap (2016-01-05..2026-09-30, 0 proxy days). Trailing 37 days carry forward last published RF ({bt_meta['held_rf_daily_value']:.4%}/day) and are explicitly flagged."),
-        ("Factor & Active Attribution", f"Daily excess-return OLS (R_p - RF) and active OLS vs. Equal-Weight (R_p - R_EW, canceling first-order survivorship bias) against Mkt-RF, SMB, HML, RMW, CMA, Mom with Newey-West HAC SEs (Bartlett kernel, maxlags = {econ_meta['hac_maxlags']})."),
-        ("Ledoit-Wolf (2008) Sharpe Test", "Analytical delta-method HAC test (Ledoit & Wolf 2008, Sec. 3.1; Bartlett kernel, maxlags=8, deterministic without bootstrap) testing full-sample 10 bps excess-return Sharpe differences vs. EW and vs. SPY (N=2,737)."),
-        ("Covariance-Stress & Sectors", "Standalone 4-regime GMV comparison (T=252 vs T=63; Long-Only 10% Cap vs. Unconstrained closed-form L/S) empirically verifying Jagannathan & Ma (2003) and Ledoit & Wolf (2004), plus 131-month GICS sector aggregation."),
+        ("Factor & Active Attribution", f"Daily excess-return OLS (R_p - RF) and active OLS vs. Equal-Weight (R_p - R_EW) against Mkt-RF, SMB, HML, RMW, CMA, Mom with Newey-West HAC SEs (Bartlett kernel, maxlags = {econ_meta['hac_maxlags']}). Active attribution cancels the common average universe return level, while differential survivorship bias across beta/volatility segments cannot be fully removed without historical delisted-constituent data."),
+        ("Ledoit-Wolf (2008) Sharpe Test", "Analytical delta-method HAC test (Ledoit & Wolf 2008, Sec. 3.1; Bartlett kernel, maxlags=8, deterministic without bootstrap) testing full-sample 10 bps excess-return Sharpe differences vs. EW, vs. SPY, and Dynamic Vol-Target ERC vs. Static Matched-Cash ERC (N=2,737)."),
+        ("Covariance-Stress, Sectors & Vol-Target Control", "Standalone 4-regime GMV comparison (T=252 vs T=63; Long-Only 10% Cap vs. Unconstrained closed-form L/S; Jagannathan & Ma 2003 / Ledoit & Wolf 2004), 131-month GICS sector breakdown, and Dynamic Vol-Target ERC vs. Static Matched-Cash ERC ((1 - mean_cash)*ERC + mean_cash*RF at 10 bps)."),
         ("Crash Regimes", "Fixed ex-ante close-to-close windows: COVID-19 (2020-02-19..2020-03-23), 2022 Rate-Hike Bear (2022-01-03..2022-10-12), Aug 2024 Yen-Carry Unwind (2024-07-16..2024-08-05)."),
     ]
     for i, (k, v) in enumerate(meth_rows):

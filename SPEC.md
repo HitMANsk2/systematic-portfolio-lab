@@ -1,6 +1,6 @@
 # SPEC — US Institutional Portfolio Construction & Factor Risk-Attribution Engine
 
-**Status:** LOCKED (v1.1) · **Scope:** 3 phases · **Determinism:** 100% (no ML, no LLM, no randomness, no look-ahead)
+**Status:** LOCKED (v1.2) · **Scope:** 3 phases · **Determinism:** 100% (no ML, no LLM, no randomness, no look-ahead)
 
 This document is the single source of truth for the engine. Any change to a rule below requires a version bump of this file and a note in the changelog at the bottom.
 
@@ -51,11 +51,11 @@ Sector labels are *current* GICS classifications held fixed through time (e.g. G
 
 Consequences we accept and disclose:
 1. Absolute returns of **all** strategies (especially Equal-Weight, which tilts toward smaller winners) are biased **upward** vs. a point-in-time index.
-2. Comparisons *between* construction methods on the same universe (EW vs. IV vs. GMV vs. ERC) are the object of study; these relative comparisons are less (but not entirely) affected.
-3. Alpha vs. Fama-French factors is likely overstated; reported alphas must not be interpreted as investable skill.
+2. Active attribution (`Strategy − Equal-Weight`) cancels the common average universe return level, while differential survivorship bias across beta/volatility segments cannot be fully removed without historical delisted-constituent data.
+3. Standalone alpha vs. Fama-French factors is overstated; reported alphas must not be interpreted as investable skill.
 4. Ticker continuity: META traded as FB until 2022-06-09; yfinance returns the continuous history under `META`. GOOGL is Class A only.
 
-A point-in-time constituent database (CRSP/Compustat) would be required to remove this bias; it is out of scope.
+A point-in-time constituent database (CRSP/Compustat) with delisted constituents would be required to remove this bias; it is out of scope.
 
 ## 3. Data (Phase 1)
 
@@ -137,11 +137,11 @@ CAGR, annualised vol, Sharpe (excess over daily RF), Sortino, max drawdown & dur
 
 ### 5.1 Factor attribution, active EW attribution & Ledoit-Wolf (2008) Sharpe tests
 * Standalone daily OLS: `r_{p,t} − RF_t = α + β_MKT·MktRF_t + β_SMB·SMB_t + β_HML·HML_t + β_RMW·RMW_t + β_CMA·CMA_t + β_MOM·Mom_t + ε_t`
-* Active daily OLS vs. Equal-Weight (10 bps base case): `r_{p,t} − r_{EW,t} = α_act + β_act' F_t + u_t` — cancels RF and first-order survivorship bias identically (`α_act = α_p − α_EW`, `β_act = β_p − β_EW`) while delivering sharper Newey-West HAC SEs on the active spread residual.
+* Active daily OLS vs. Equal-Weight (10 bps base case): `r_{p,t} − r_{EW,t} = α_act + β_act' F_t + u_t` — cancels RF and the common average universe return level identically by OLS linearity (`α_act = α_p − α_EW`, `β_act = β_p − β_EW`) while delivering sharper Newey-West HAC SEs on the active spread residual; differential survivorship bias across beta/volatility segments cannot be fully removed without historical delisted-constituent data.
 * Window: exact stock/factor overlap within OOS (2016-01-05 → 2026-09-30, N = 2,700; zero held-RF proxy days).
 * Standard errors: Newey-West HAC, Bartlett kernel, `maxlags = floor(4·(T/100)^{2/9}) = 8`, via `statsmodels`.
 * Reported: α (daily and ×252 annualised), betas, HAC t-stats/p-values, R², adj-R², residual vol, and **Euler variance decomposition** of each strategy into factor and idiosyncratic shares.
-* **Ledoit-Wolf (2008) Analytical HAC Sharpe-Ratio Difference Test:** deterministic delta-method HAC test (Ledoit & Wolf 2008, Sec. 3.1; Bartlett/Newey-West kernel, `maxlags = 8`, no random bootstrap) comparing full-sample 10 bps excess-return Sharpe ratios (`N = 2,737`) against Equal-Weight (1/N) and against SPY.
+* **Ledoit-Wolf (2008) Analytical HAC Sharpe-Ratio Difference Test:** deterministic delta-method HAC test (Ledoit & Wolf 2008, Sec. 3.1; Bartlett/Newey-West kernel, `maxlags = 8`, no random bootstrap) comparing full-sample 10 bps excess-return Sharpe ratios (`N = 2,737`) against Equal-Weight (1/N), against SPY, and Dynamic Vol-Target ERC against Static Matched-Cash ERC.
 
 ### 5.2 Crash-regime audit (fixed ex-ante windows, close-to-close)
 
@@ -153,37 +153,31 @@ CAGR, annualised vol, Sharpe (excess over daily RF), Sortino, max drawdown & dur
 
 Per strategy and SPY: cumulative return, max drawdown within window, recovery trading days & date, annualised vol, beta to SPY, excess return vs. SPY and vs. EW, and (S6) average cash weight.
 
-### 5.3 Standalone covariance-stress & GICS sector diagnostics (`src/03b_diagnostics.py`)
+### 5.3 Standalone covariance-stress, GICS sector & vol-target control diagnostics (`src/03b_diagnostics.py`)
 * **4-Regime Covariance-Stress Diagnostic** (Jagannathan & Ma 2003 / Ledoit & Wolf 2004 proof; gross 0 bps on the exact 131-month T+1 schedule without altering the 6 core baseline strategies):
   - (a) Baseline: `T = 252`, Long-Only (10% cap)
   - (b) High-Noise Window: `T = 63` (`N/T = 50/63 ≈ 0.79`), Long-Only (10% cap)
   - (c) Unconstrained Long-Short GMV: `T = 252`, closed-form `w = Σ⁻¹1 / (1'Σ⁻¹1)` (`Σw = 1`, no bounds)
   - (d) High-Noise Unconstrained Long-Short GMV: `T = 63`, closed-form, no bounds
 * **131-Month GICS Sector Breakdown:** monthly, mean, min, max, and std weights across all 10 GICS sectors + Cash for all 6 core strategies (`sum == 1.0` verified every month).
+* **Dynamic Vol-Targeting vs. Static Matched-Cash ERC Exposure Control:** compares `Vol-Targeted ERC (10%, Unlev.)` against a static blend `(1 − mean_cash) · ERC + mean_cash · RF` rebalanced monthly on the identical 2016–2026 T+1 schedule at 10 bps, reporting full-sample metrics, COVID-19 & 2022 drawdowns, and the analytical Ledoit-Wolf (2008) HAC Sharpe-ratio difference test.
 
-### 5.4 Deliverables
-* `outputs/portfolio_lab_report.xlsx` — formatted 7-tab workbook: `Executive_Summary` (incl. Ledoit-Wolf 2008 HAC Sharpe tests), `Cost_Drag_Sweep`, `Factor_Attribution` (incl. Active EW attribution & linearity check), `Crash_Stress_Tests`, `Monthly_Weights_&_Turnover` (incl. 131-month GICS sector mean/min/max tables), `Ledoit_Wolf_Diagnostics` (incl. 4-regime Covariance-Stress table & LW gains), `Methodology_&_QA`, with live formulas and **embedded charts**.
+### 5.4 Deliverables & Offline CI
+* `outputs/portfolio_lab_report.xlsx` — formatted 7-tab workbook: `Executive_Summary` (incl. Ledoit-Wolf 2008 HAC Sharpe tests), `Cost_Drag_Sweep`, `Factor_Attribution` (incl. Active EW attribution & linearity check), `Crash_Stress_Tests` (incl. Dynamic Vol-Target vs. Static Matched-Cash ERC control), `Monthly_Weights_&_Turnover` (incl. 131-month GICS sector mean/min/max tables), `Ledoit_Wolf_Diagnostics` (incl. 4-regime Covariance-Stress table & LW gains), `Methodology_&_QA`, with live formulas and **embedded charts**.
 * `outputs/charts/*.png` — 5 standalone publication PNGs (`01_cumulative_wealth_drawdown.png`, `02_gmv_sample_vs_lw.png`, `03_factor_attribution.png`, `04_cost_sharpe_decay.png`, `covariance_stress_and_sectors.png`), embedded in `README.md`.
-* `tests/test_portfolio_audit.py` — pytest audit suite (15 tests, 0 warnings):
-  - no-look-ahead truncation & perturbation test (dropping or mutating returns after *T* leaves weights at *T* bit-identical);
-  - weights: sum to 1 (including cash for S6), long-only, GMV 10% cap respected across all 131 months;
-  - ERC equal risk contributions within tolerance (`< 1e-10`); hand-rolled LW estimator matches `sklearn.covariance.LedoitWolf` within `1e-10`;
-  - drift-adjusted turnover/cost analytical proof and monotonicity across the cost sweep;
-  - vol-target scale ∈ (0, 1]; cash accrues RF; exact 37 held-RF proxy days flagged;
-  - factor regression recovers known alpha/betas on synthetic data, passes SPY / variance-decomposition sanity, and obeys exact Active OLS linearity (`strategy − EW` within `1e-10`);
-  - Ledoit-Wolf (2008) analytical HAC Sharpe test sanity (identical series `ΔSR = 0, p = 1.0`, dominant synthetic stream `p < 0.01`, antisymmetry);
-  - unconstrained closed-form GMV exact first-order optimality (`Σw ∝ 1` within `1e-10`, `sum(w) = 1.0`) and 4-regime stress consistency;
-  - 131-month GICS sector + Cash conservation (`sum == 1.0` across all 786 strategy-months);
-  - full-pipeline determinism, Excel formula/zero-error audit, 5 PNG chart contracts, and Phase 1 SHA-256 snapshot integrity.
+* `tests/test_portfolio_audit.py`, `pytest.ini` & `.github/workflows/ci.yml` — 17-test audit suite (13 offline CI tests + 4 `@pytest.mark.local_data` local-snapshot tests; 0 warnings):
+  - Offline CI (`pytest -v -m "not local_data"` on Python 3.11 on every push/PR to `main`, zero `data/` access and zero network calls): synthetic Ledoit-Wolf vs. sklearn (`< 1e-10`), synthetic zero-lookahead truncation & perturbation, synthetic unconstrained GMV FOC (`< 1e-10`) & tracked stress checks, synthetic ERC parity (`< 1e-10`), analytical 2-asset turnover/cost/cash-RF proof, synthetic Newey-West OLS & tracked variance decomposition, Active OLS linearity (`<= 1e-10`), synthetic & tracked Ledoit-Wolf (2008) HAC Sharpe tests, tracked weight constraints, cost monotonicity & 37 held-RF proxy dates, crash & vol-target static-cash control invariants, 131-month GICS sector conservation, and Excel/chart contracts.
+  - Full local audit (`pytest -v`): adds real rolling-window Ledoit-Wolf/unconstrained GMV, real zero-lookahead & T+1 schedule checks, direct ERC RC & Ken French RF checks, and Phase 1 SHA-256 snapshot integrity.
 
 ## 6. Phase plan
 
 | Phase | Code | Output | Exit criterion |
 |---|---|---|---|
 | 1 — Data Ingestion & Zero-Silent-Drop QA Gate | `src/common.py`, `src/01_ingest_data.py` | `data/` snapshot, `outputs/phase1/` QA artefacts | all FAIL-severity checks pass |
-| 2 — Portfolio Construction, Frictions, Econometrics & Diagnostics | `src/02_run_backtests.py`, `src/03_factor_attribution.py`, `src/03b_diagnostics.py` | `outputs/phase2/` NAVs/weights/turnover/cost sweep, `outputs/phase3/` OLS, active OLS, LW 2008 tests, stress regimes, GICS sectors, crash audits | all S1–S6, econometrics & stress diagnostics pass |
-| 3 — Reporting, Charts & Audit Suite | `src/04_export_report.py`, `tests/test_portfolio_audit.py`, `README.md` | `outputs/portfolio_lab_report.xlsx`, `outputs/charts/*.png` (5 charts) | `pytest` green (0 warnings), determinism verified |
+| 2 — Portfolio Construction, Frictions, Econometrics & Diagnostics | `src/02_run_backtests.py`, `src/03_factor_attribution.py`, `src/03b_diagnostics.py` | `outputs/phase2/` NAVs/weights/turnover/cost sweep, `outputs/phase3/` OLS, active OLS, LW 2008 tests, stress regimes, GICS sectors, vol-target control, crash audits | all S1–S6, econometrics & diagnostics pass |
+| 3 — Reporting, Charts, Audit Suite & CI | `src/04_export_report.py`, `tests/test_portfolio_audit.py`, `pytest.ini`, `.github/workflows/ci.yml`, `README.md` | `outputs/portfolio_lab_report.xlsx`, `outputs/charts/*.png` (5 charts) | local & offline CI `pytest` green (0 warnings) |
 
 ## 7. Changelog
 * v1.0 (2026-11-21) — initial locked specification.
 * v1.1 (2026-11-22) — finalized Phase 2–3 script filenames and 7-tab Excel workbook; added surgical econometric & diagnostic upgrade (Active EW 6-factor attribution, deterministic Ledoit-Wolf 2008 delta-method HAC Sharpe tests, 4-regime Covariance-Stress proof via `src/03b_diagnostics.py`, 131-month GICS sector breakdown, `covariance_stress_and_sectors.png`, and expanded audit suite; Phase 1 ingestion and 6 core baseline backtest return series unchanged).
+* v1.2 (2026-11-24) — tightened survivorship-bias wording precision across docs & workbook; added Dynamic Vol-Target vs. Static Matched-Cash ERC exposure control (`src/03b_diagnostics.py`, Excel & README); added offline-safe Python 3.11 GitHub Actions CI (`.github/workflows/ci.yml`, `pytest.ini`, `local_data` marker split; Phase 1 ingestion and 6 core baseline backtest return series unchanged).

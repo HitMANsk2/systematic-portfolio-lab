@@ -1,0 +1,48 @@
+name: Offline Audit CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install offline audit dependencies (Python 3.11 compatible)
+        run: |
+          python -m pip install --upgrade pip
+          # requirements.txt pins Python 3.12 wheels (numpy==2.5.5 / scipy==1.18.1);
+          # install Python-3.11-compatible versions of the exact audit stack here.
+          pip install \
+            "numpy>=1.26,<3" \
+            "scipy>=1.11,<2" \
+            "pandas>=2.1,<4" \
+            "statsmodels>=0.14" \
+            "scikit-learn>=1.4" \
+            "openpyxl>=3.1" \
+            "xlsxwriter>=3.1" \
+            "matplotlib>=3.8" \
+            "pytest>=8"
+
+      - name: Run deterministic offline audit suite (zero data/ & zero network calls)
+        run: pytest -v -m "not local_data"
